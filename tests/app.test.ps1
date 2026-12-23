@@ -88,6 +88,26 @@ try {
     Test-Que 'el interruptor de repartir se enciende y se guarda' ($ajustes.repartir -eq $true -and "$((Get-Campo $panel 'marcaReparto').Visibility)" -eq 'Visible')
     $reparto.RaiseEvent($clic)
     Test-Que 'y se apaga' (-not (([IO.File]::ReadAllText((Join-Path $env:CRIATURA_DIR 'config.json')) | ConvertFrom-Json).repartir))
+    # Una idea guardada demasiado larga para abrirla con un enlace: el panel lo dice, el aviso no se borra al
+    # ponerse al día y la idea sigue en la lista.
+    Set-Campo $panel 'destino' '@guardar'
+    $texto.Text = 'a' * 5000
+    $enviar.RaiseEvent($clic)
+    Set-Campo $panel 'destino' '@code'
+    $larga = $cuerpo.Datos.ListarIdeas(10) | Where-Object { $_.Texto.Length -eq 5000 }
+    [void]$panel.GetType().GetMethod('EnviarGuardada', $banderas).Invoke($panel, @($larga.PSObject.BaseObject))
+    $panel.Refrescar()
+    Test-Que 'si una idea no se puede enviar, el panel dice por que' ((Get-Campo $panel 'ayuda').Text -match 'larga|long' -and (Test-Path $larga.Ruta))
+    $cuerpo.Datos.Quitar($larga)
+    # Una idea con un identificador manipulado para escribir en otra carpeta: al reenviarla solo cambia su
+    # propio archivo.
+    $ajustes = Join-Path $env:CRIATURA_DIR 'config.json'
+    $antes = [IO.File]::ReadAllText($ajustes)
+    $trampa = Join-Path $env:CRIATURA_DIR 'ideas\pendientes\trampa.json'
+    [IO.File]::WriteAllText($trampa, '{"id":"..\\..\\config","texto":"trampa","para":"","proyecto":"","creada":1}')
+    $cuerpo.Datos.Reenviar(($cuerpo.Datos.ListarIdeas(10) | Where-Object { $_.Texto -eq 'trampa' }), 'sesion-a')
+    Test-Que 'una idea manipulada no puede escribir fuera de su carpeta' ([IO.File]::ReadAllText($ajustes) -eq $antes -and ([IO.File]::ReadAllText($trampa) | ConvertFrom-Json).para -eq 'sesion-a')
+    [IO.File]::Delete($trampa)
     $panel.Ocultar()
 
     # Reacciones: su ánimo sigue lo que hace Claude. Un permiso espera un momento antes de alarmar, porque
@@ -100,6 +120,11 @@ try {
     Test-Que 'no alarma por un permiso que se resuelve solo' ("$($cuerpo.Animo)" -ne 'Permiso')
     Wait-Vida 1.6
     Test-Que 'avisa si el permiso sigue esperando' ("$($cuerpo.Animo)" -eq 'Permiso')
+    # Si Claude se cerró de golpe esperando el permiso, nadie avisa de que ya no hace falta. Se adelanta el
+    # reloj de ese permiso más de media hora y debe olvidarlo.
+    (Get-Campo $cuerpo 'permisos')['sesion-a/'] = (Get-Campo $cuerpo 'ahora') - 1900
+    Wait-Vida 0.3
+    Test-Que 'olvida un permiso que nadie va a contestar' ("$($cuerpo.Animo)" -ne 'Permiso' -and (Get-Campo $cuerpo 'permisos').Count -eq 0)
     Add-Evento 'termina'
     Wait-Vida 0.6
     Test-Que 'celebra al terminar' ("$($cuerpo.Animo)" -eq 'Feliz')
@@ -164,7 +189,14 @@ try {
     Add-Evento 'usa' @{ a = 'ag-lupa'; g = 'criatura:lupa'; c = 'busca' }
     Wait-Vida 1.8
     Test-Que 'el permiso de un amigo no se pierde entre los demas' ("$($cuerpo.Animo)" -eq 'Permiso' -and (Get-Campo $cuerpo 'globo') -match 'Chispa')
+    # Lupa también pide permiso. Cuando se resuelve el de Chispa, el aviso pasa a nombrar a Lupa.
+    Add-Evento 'permiso' @{ a = 'ag-lupa'; c = 'lee' }
+    Wait-Vida 2
+    $primero = Get-Campo $cuerpo 'globo'
     Add-Evento 'hizo' @{ a = 'ag-chispa'; g = 'criatura:chispa'; c = 'ejecuta' }
+    Wait-Vida 0.5
+    Test-Que 'con dos permisos a la vez nombra a quien sigue esperando' ($primero -match 'Chispa' -and "$($cuerpo.Animo)" -eq 'Permiso' -and (Get-Campo $cuerpo 'globo') -match 'Lupa')
+    Add-Evento 'hizo' @{ a = 'ag-lupa'; g = 'criatura:lupa'; c = 'lee' }
     Wait-Vida 0.5
     Test-Que 'al resolverse deja de avisar' ("$($cuerpo.Animo)" -ne 'Permiso' -and "$($cuerpo.Sesiones[0].Estado)" -ne 'PidePermiso')
 
@@ -203,6 +235,16 @@ try {
     Test-Que 'al cerrar la conversacion no queda ninguno trabajando' ($pandilla.Ayudantes.Count -eq 0)
     }
     if ($Parte -ne 'Amigos') {
+    # Esconderse desde encima del panel: al cerrarse se queda sin suelo y cae, pero al llegar abajo se esconde
+    # igualmente.
+    $cuerpo.Llamar()
+    Wait-Vida 1.5
+    $arriba = "$(Get-Campo $cuerpo 'suelo')"
+    $panel.Ocultar()
+    $cuerpo.Esconderse()
+    Set-Campo $cuerpo 'sigDecision' ([double]9999)
+    Wait-Vida 2
+    Test-Que 'si se esconde desde el panel no se queda de pie' ($arriba -eq 'Panel' -and "$(Get-Campo $cuerpo 'suelo')" -ne 'Panel' -and (Get-Campo $cuerpo 'hundida') -gt 0.3)
     # Esconderse: baja tras la barra de tareas y se queda asomada.
     $cuerpo.Esconderse()
     Set-Campo $cuerpo 'sigDecision' ([double]9999)
@@ -219,17 +261,46 @@ try {
     Add-Evento 'sesion' @{ s = '..\..\fuera' }
     Wait-Vida 0.6
     Test-Que 'ignora un id de sesion que intenta salir de la carpeta' (@($cuerpo.Sesiones | Where-Object { $_.Id -match 'fuera' }).Count -eq 0)
+    # Una línea con una fecha imposible se salta, y la siguiente se lee igual.
+    Add-Evento 'sesion' @{ s = 'sesion-rara'; t = 99999999999999999 }
+    Add-Evento 'sesion' @{ s = 'sesion-buena' }
+    Wait-Vida 0.6
+    Test-Que 'una fecha imposible no estropea los demas eventos' ((@($cuerpo.Sesiones | ForEach-Object { $_.Id }) -join ' ') -match 'sesion-buena' -and @($cuerpo.Sesiones | Where-Object { $_.Id -eq 'sesion-rara' }).Count -eq 0)
     $ventanas = $ensamblado.GetType('CriaturaApp.Ventanas')
     $estaticas = [Reflection.BindingFlags]'Static,NonPublic'
     $ruta = $ventanas.GetMethod('RutaLocal', $estaticas)
     $enlace = $ventanas.GetMethod('EnlaceSeguro', $estaticas)
-    $malas = @('\\equipo\carpeta\a.js', '//equipo/a.js', '--install-extension', 'a.js', "C:\a`nb.js", '') | Where-Object { $ruta.Invoke($null, @([string]$_)) }
+    $malas = @('\\equipo\carpeta\a.js', '//equipo/a.js', '\/equipo/c/a.js', '/\equipo\c\a.js', '\\?\UNC\equipo\c\a.js', '\a.js', 'C:a.js', '--install-extension', 'a.js', "C:\a`nb.js", '') | Where-Object { $ruta.Invoke($null, @([string]$_)) }
     Test-Que 'solo abre rutas locales' (@($malas).Count -eq 0 -and $ruta.Invoke($null, @('C:\proyectos\tienda\app.js')))
     $malos = @('calc.exe', 'C:\Windows\System32\calc.exe', 'file:///C:/a.exe', 'https://example.com', "vscode://a`nb", '') | Where-Object { $enlace.Invoke($null, @([string]$_)) }
     Test-Que 'solo abre enlaces de Claude y VS Code' (@($malos).Count -eq 0 -and $enlace.Invoke($null, @('vscode://anthropic.claude-code/open?prompt=hola')))
-    Add-Evento 'integridad' @{ n = 1 }
+    # El identificador termina donde debe, la orden de VS Code puede venir mal escrita y dos carpetas con
+    # nombres parecidos no son la misma.
+    $almacen = $ensamblado.GetType('CriaturaApp.Almacen')
+    $id = $almacen.GetMethod('IdSeguro', $estaticas)
+    Test-Que 'un id no puede acabar en un salto de linea' ($id.Invoke($null, @('abc')) -eq 'abc' -and $id.Invoke($null, @("abc`n")) -eq '')
+    $programa = $ventanas.GetMethod('Programa', $estaticas)
+    Test-Que 'entiende la orden de VS Code aunque este mal escrita' ($programa.Invoke($null, @('"C:\Code.exe" "%1"')) -eq 'C:\Code.exe' -and -not $programa.Invoke($null, @('"C:\Code.exe')))
+    Test-Que 'no confunde carpetas con nombres parecidos' ($almacen::Dentro('C:/web/a.js', 'c:\web\') -and -not $almacen::Dentro('C:\web-vieja\a.js', 'C:\web') -and -not $almacen::Dentro('C:\web\a.js', ''))
+    # Sin Node en el equipo lo dice, en vez de quedarse «conectando». La carpeta falsa evita que se instale
+    # nada de verdad si esta prueba fallara.
+    $rutas = $env:PATH
+    $deVerdad = Get-Campo $cuerpo 'carpeta'
+    try {
+        $env:PATH = ''
+        Set-Campo $cuerpo 'carpeta' (Join-Path $env:CRIATURA_DIR 'nada\app')
+        Invoke-Metodo $cuerpo 'ConectarCode'
+    }
+    finally {
+        $env:PATH = $rutas
+        Set-Campo $cuerpo 'carpeta' $deVerdad
+    }
+    Test-Que 'si falta Node lo dice' ((Get-Campo $cuerpo 'globo') -match 'Node')
+    # El aviso de archivos cambiados la pone triste, pero no cuenta como que Claude esté trabajando.
+    Add-Evento 'integridad' @{ n = 1; s = 'sesion-buena' }
     Wait-Vida 0.6
     Test-Que 'avisa si cambiaron sus archivos' ("$($cuerpo.Animo)" -eq 'Triste')
+    Test-Que 'y no cree que Claude esta trabajando' ("$(($cuerpo.Sesiones | Where-Object { $_.Id -eq 'sesion-buena' }).Estado)" -eq 'EnPausa')
 
     }
     # Al final no debe haber quedado ningún error anotado. Si lo hay, se muestra.

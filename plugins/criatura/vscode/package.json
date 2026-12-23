@@ -2,7 +2,7 @@
   "name": "criatura-vscode",
   "displayName": "Criatura",
   "description": "Muestra en el editor dónde está escribiendo Claude, con una criatura que recorre las líneas nuevas. Si escribe uno de sus amigos, aparece él.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "criatura",
   "license": "MIT",
   "engines": { "vscode": "^1.80.0" },

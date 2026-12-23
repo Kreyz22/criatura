@@ -75,6 +75,7 @@ namespace CriaturaApp
         // Segundos sin novedades hasta esconderse y hasta dormir, y los que puede callar una sesión antes de
         // darla por parada.
         const double SEGUNDOS_HASTA_ESCONDERSE = 25, SEGUNDOS_HASTA_DORMIR = 240, SEGUNDOS_TRABAJO_MAXIMO = 600;
+        const double SEGUNDOS_PERMISO_MAXIMO = 1800; // media hora esperando un permiso sin noticias
         // Segundos que espera antes de avisar de un permiso, y la parte de velocidad que conserva al rebotar
         // en el borde.
         const double SEGUNDOS_PARA_AVISAR = 1.5, REBOTE = 0.6;
@@ -122,6 +123,7 @@ namespace CriaturaApp
         // Hasta cuándo dura el ánimo, cuándo llegó la última novedad y hasta cuándo se ve aplastada.
         double animoHasta = double.MaxValue, ultimaNoticia, aplastadaHasta;
         readonly Dictionary<string, double> permisos = new Dictionary<string, double>(); // quién espera y desde cuándo
+        string avisado = ""; // de quién es el permiso que se está anunciando
         // El globo de texto: qué dice, qué archivo abre si se pulsa, cuándo empieza y termina, y dónde quedó
         // dibujado.
         string globo = "", archivoGlobo = "", proyectoGlobo = "";
@@ -292,10 +294,15 @@ namespace CriaturaApp
         // mudas y terminar los ánimos que caducan.
         void ActualizarAnimo()
         {
+            // Si Claude se cierra de golpe mientras espera un permiso, nadie dice que ya no hace falta. Pasada
+            // media hora lo olvida.
+            foreach (string k in permisos.Keys.Where(k => ahora - permisos[k] > SEGUNDOS_PERMISO_MAXIMO).ToList()) permisos.Remove(k);
+            DejarDeAvisar();
             // Muchas peticiones se aprueban solas: solo avisa si sigue esperando.
             string quien = permisos.Keys.FirstOrDefault(k => ahora - permisos[k] > SEGUNDOS_PARA_AVISAR);
             if (quien != null && Animo != Animo.Permiso)
             {
+                avisado = quien;
                 Salir();
                 Sentir(Animo.Permiso, double.MaxValue);
                 // Si el permiso lo pide un ayudante, el globo dice su nombre.
@@ -303,9 +310,13 @@ namespace CriaturaApp
                 Hablar(a == null ? Textos.Di("¡Necesito tu permiso para seguir!", "I need your permission to continue!")
                     : a.Nombre + Textos.Di(" necesita tu permiso para seguir.", " needs your permission to continue."), 3600);
             }
-            // Si una sesión se cerró de golpe, no se queda trabajando para siempre.
+            // Si una sesión se cerró de golpe, no se queda trabajando para siempre. A la que espera un permiso
+            // se le da más tiempo, porque es la persona quien tiene que contestar.
             foreach (Sesion q in Sesiones)
-                if ((DateTime.Now - q.Ultimo).TotalSeconds > SEGUNDOS_TRABAJO_MAXIMO) q.Estado = EstadoSesion.EnPausa;
+            {
+                double limite = q.Estado == EstadoSesion.PidePermiso ? SEGUNDOS_PERMISO_MAXIMO : SEGUNDOS_TRABAJO_MAXIMO;
+                if ((DateTime.Now - q.Ultimo).TotalSeconds > limite) q.Estado = EstadoSesion.EnPausa;
+            }
             // Cuando ya no trabaja ninguna sesión, el ánimo de trabajo caduca en este momento.
             if (Trabaja && animoHasta == double.MaxValue && Sesiones.All(q => q.Estado == EstadoSesion.EnPausa)) animoHasta = ahora;
             // Al caducar un ánimo vuelve a pensar, si alguna sesión trabaja, o a la calma.
@@ -635,7 +646,8 @@ namespace CriaturaApp
             hundida = 0;
         }
 
-        // Empieza una caída, con empuje hacia un lado si la lanzaron.
+        // Empieza una caída, con empuje hacia un lado si la lanzaron. Se la ve entera mientras cae; si estaba
+        // escondida, al llegar al suelo se vuelve a esconder.
         void Caer(double impulsoX)
         {
             enElAire = true;
@@ -643,7 +655,7 @@ namespace CriaturaApp
             velX = impulsoX;
             velY = 0;
             hundida = 0;
-            hundidaMeta = 0;
+            hundidaMeta = oculta ? ASOMADA : 0;
         }
 
         // Un instante en el aire: una caída con gravedad o el arco de un salto.
@@ -936,7 +948,7 @@ namespace CriaturaApp
         {
             // Si el proyecto ya está abierto basta el archivo; así no se crea otra ventana.
             bool abierto = Datos.AbiertoEnCode(archivo);
-            bool dentro = archivo.StartsWith(proyecto, StringComparison.OrdinalIgnoreCase);
+            bool dentro = Almacen.Dentro(archivo, proyecto);
             if (!Ventanas.AbrirEnCode(abierto || !dentro ? "" : proyecto, archivo, linea))
                 Hablar(Textos.Di("No encuentro VS Code en este equipo.", "I can't find VS Code on this computer."), 5);
         }
@@ -962,7 +974,13 @@ namespace CriaturaApp
                     p.Dispose();
                 }));
             };
-            p.Start();
+            // Si Windows no encuentra Node, lo dice en vez de quedarse «conectando».
+            try { p.Start(); }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                p.Dispose();
+                Hablar(Textos.Di("No encuentro Node.js, y lo necesito para conectar con VS Code.", "I can't find Node.js, and I need it to connect to VS Code."), 10);
+            }
         }
 
         // ------------------------------------------------------------ escuchar a Claude
@@ -1004,6 +1022,8 @@ namespace CriaturaApp
         // Lo que hace un ayudante no cambia el estado de la conversación, salvo si pide permiso.
         static void Situar(Sesion q, Evento e)
         {
+            // El aviso de que cambiaron los archivos del plugin no significa que Claude esté trabajando.
+            if (e.Tipo == "integridad") return;
             bool enPausa = e.Tipo == "termina" || e.Tipo == "interrumpe" || e.Tipo == "error" || e.Tipo == "sesion";
             EstadoSesion nuevo = enPausa ? EstadoSesion.EnPausa : EstadoSesion.Trabaja;
             bool pedia = q.Estado == EstadoSesion.PidePermiso;
@@ -1033,8 +1053,14 @@ namespace CriaturaApp
             // Si la conversación se interrumpe o se cierra, olvida también los permisos de sus ayudantes.
             if (e.Tipo == "interrumpe" || e.Tipo == "fin")
                 foreach (string k in permisos.Keys.Where(k => k.StartsWith(e.Sesion + "/", StringComparison.Ordinal)).ToList()) permisos.Remove(k);
-            // Cuando no queda ninguno, quita el aviso y vuelve a pensar o a la calma.
-            if (permisos.Count > 0 || Animo != Animo.Permiso) return;
+            DejarDeAvisar();
+        }
+
+        // Cuando se resuelve el permiso que estaba anunciando, quita el aviso y vuelve a pensar o a la calma. Si
+        // alguien más espera otro, ActualizarAnimo lo anuncia enseguida con su nombre.
+        void DejarDeAvisar()
+        {
+            if (Animo != Animo.Permiso || permisos.ContainsKey(avisado)) return;
             globoHasta = 0;
             Sentir(Sesiones.Any(q => q.Estado == EstadoSesion.Trabaja) ? Animo.Piensa : Animo.Normal, double.MaxValue);
         }
@@ -1194,7 +1220,7 @@ namespace CriaturaApp
             string proyecto = ProyectoDe(e);
             if (!Datos.Opcion("abrirVSCode", false) || proyecto == "" || Datos.AbiertoEnCode(e.Archivo)) return;
             // Una vez por proyecto: si la persona cierra VS Code, no se le vuelve a abrir.
-            if (e.Archivo.StartsWith(proyecto, StringComparison.OrdinalIgnoreCase) && proyectosAbiertos.Add(proyecto))
+            if (Almacen.Dentro(e.Archivo, proyecto) && proyectosAbiertos.Add(proyecto))
                 VerEnCode(proyecto, e.Archivo, e.Linea);
         }
     }

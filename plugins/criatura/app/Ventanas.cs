@@ -230,10 +230,17 @@ namespace CriaturaApp
         {
             using (RegistryKey k = Registry.ClassesRoot.OpenSubKey(@"vscode\shell\open\command"))
             {
-                string orden = k == null ? null : k.GetValue(null) as string;
-                if (orden == null || !orden.StartsWith("\"", StringComparison.Ordinal)) return null;
-                return orden.Substring(1, orden.IndexOf('"', 1) - 1);
+                return Programa(k == null ? null : k.GetValue(null) as string);
             }
+        }
+
+        // Saca de una orden de Windows el programa que va entre comillas al principio. Devuelve null si no lo
+        // hay o si las comillas no se cierran.
+        static string Programa(string orden)
+        {
+            if (orden == null || !orden.StartsWith("\"", StringComparison.Ordinal)) return null;
+            int fin = orden.IndexOf('"', 1);
+            return fin < 2 ? null : orden.Substring(1, fin - 1);
         }
 
         // Pone una ruta entre comillas para que los espacios no la partan. Antes le quita las comillas y la
@@ -241,14 +248,15 @@ namespace CriaturaApp
         static string Entrecomillar(string ruta) { return "\"" + ruta.Replace("\"", "").TrimEnd('\\') + "\""; }
 
         // Las rutas vienen del canal (~/.criatura), que se trata como no fiable: cualquier
-        // programa local podría escribir ahí. Solo se acepta una ruta local absoluta, sin
-        // control ni UNC, para no abrir jamás algo remoto ni colar argumentos a VS Code.
+        // programa local podría escribir ahí. Solo se acepta una ruta que empiece por una letra de
+        // unidad, como «C:\», y sin caracteres de control. Así quedan fuera las direcciones de otros
+        // equipos, se escriban como se escriban, y no se cuelan argumentos a VS Code.
         static bool RutaLocal(string ruta)
         {
-            if (string.IsNullOrEmpty(ruta) || ruta.Length > 1024) return false;
+            if (string.IsNullOrEmpty(ruta) || ruta.Length < 3 || ruta.Length > 1024) return false;
             foreach (char c in ruta) if (c < 0x20) return false;
-            if (ruta.StartsWith("\\\\", StringComparison.Ordinal) || ruta.StartsWith("//", StringComparison.Ordinal)) return false;
-            try { return System.IO.Path.IsPathRooted(ruta); } catch (Exception) { return false; }
+            char unidad = char.ToUpperInvariant(ruta[0]);
+            return unidad >= 'A' && unidad <= 'Z' && ruta[1] == ':' && (ruta[2] == '\\' || ruta[2] == '/');
         }
 
         // Abre en VS Code el proyecto y el archivo, en la línea indicada. Devuelve false solo si no

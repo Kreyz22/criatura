@@ -92,6 +92,7 @@ namespace CriaturaApp
         static readonly DateTime Epoca = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
         const int HISTORIA = 300;
+        const long MILISEGUNDOS_DIA = 86400000; // margen para fechas algo adelantadas
         public const int MAX_IDEA = 20000; // el mismo límite que scripts/hook.mjs
 
         // El lector de JSON, la ruta de cada archivo y carpeta, y las preferencias ya cargadas.
@@ -166,9 +167,10 @@ namespace CriaturaApp
             return b.ToString();
         }
 
-        // Lo único que puede llevar un id: letras sin tilde, números, guion y guion bajo.
+        // Lo único que puede llevar un id: letras sin tilde, números, guion y guion bajo. \z es el final
+        // exacto; con $ se colaría un salto de línea.
         static readonly System.Text.RegularExpressions.Regex soloId =
-            new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]{1,100}$");
+            new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9_-]{1,100}\z");
         // El id de sesión se usa para componer rutas (.turno): si no es un id limpio, fuera.
         static string IdSeguro(string s) { return s != null && soloId.IsMatch(s) ? s : ""; }
 
@@ -260,17 +262,20 @@ namespace CriaturaApp
             return salida;
         }
 
-        // Convierte una línea del registro en un Evento, o devuelve null si no es JSON válido. Las claves
-        // cortas son las que escribe scripts/hook.mjs, y cada valor se limpia antes de usarlo.
+        // Convierte una línea del registro en un Evento, o devuelve null si no es JSON válido o su fecha es
+        // imposible: una línea dañada no debe estropear las demás. Las claves cortas son las que escribe
+        // scripts/hook.mjs, y cada valor se limpia antes de usarlo.
         Evento Interpretar(string linea)
         {
             Dictionary<string, object> d;
             try { d = json.Deserialize<Dictionary<string, object>>(linea); }
             catch (Exception) { return null; }
             if (d == null) return null;
+            long t = Numero(d, "t");
+            if (t < 0 || t > Ahora() + MILISEGUNDOS_DIA) return null;
             return new Evento
             {
-                Hora = Epoca.AddMilliseconds(Numero(d, "t")).ToLocalTime(),
+                Hora = Epoca.AddMilliseconds(t).ToLocalTime(),
                 Tipo = Limpio(Texto(d, "e"), 40),
                 Sesion = IdSeguro(Texto(d, "s")),
                 Proyecto = Limpio(Texto(d, "p"), 1024),
@@ -351,7 +356,9 @@ namespace CriaturaApp
                 string para = Limpio(Texto(d, "para"), 100);
                 yield return new Idea
                 {
-                    Id = Limpio(Texto(d, "id"), 100),
+                    // El id sale del nombre del archivo y no de su contenido, que podría estar manipulado para
+                    // que al reenviarla se escribiera fuera de esta carpeta.
+                    Id = Path.GetFileNameWithoutExtension(ruta),
                     Texto = Limpio(Texto(d, "texto"), MAX_IDEA),
                     Para = para,
                     Proyecto = Limpio(Texto(d, "proyecto"), 1024),
@@ -390,15 +397,19 @@ namespace CriaturaApp
                 Dictionary<string, object> d = LeerJson(archivo);
                 object carpetas;
                 if (d == null || !d.TryGetValue("carpetas", out carpetas) || !(carpetas is IEnumerable)) continue;
-                // Compara las rutas con la barra final puesta, para no confundir la carpeta «web» con
-                // «web2».
                 foreach (object c in (IEnumerable)carpetas)
-                {
-                    string carpeta = Convert.ToString(c).TrimEnd('\\', '/') + "\\";
-                    if ((ruta.Replace('/', '\\') + "\\").StartsWith(carpeta, StringComparison.OrdinalIgnoreCase)) return true;
-                }
+                    if (Dentro(ruta, Convert.ToString(c))) return true;
             }
             return false;
+        }
+
+        // ¿Está esta ruta dentro de esa carpeta? Las compara con la barra final puesta, para no confundir la
+        // carpeta «web» con «web-vieja».
+        public static bool Dentro(string ruta, string carpeta)
+        {
+            if (string.IsNullOrEmpty(ruta) || string.IsNullOrEmpty(carpeta)) return false;
+            string raiz = carpeta.Replace('/', '\\').TrimEnd('\\') + "\\";
+            return (ruta.Replace('/', '\\') + "\\").StartsWith(raiz, StringComparison.OrdinalIgnoreCase);
         }
 
         // ¿Está instalada la extensión de Criatura para VS Code? Si no lo está, el menú ofrece conectarla.

@@ -23,6 +23,7 @@ namespace CriaturaApp
         // Cuántas ideas y pasos se muestran, y cuántos caracteres puede tener una idea para viajar dentro de
         // un enlace.
         const int IDEAS_VISIBLES = 4, PASOS_VISIBLES = 5, MAXIMO_ENLACE = 4500;
+        const double SEGUNDOS_AVISO = 8; // lo que se ve el motivo si una idea no se pudo enviar
 
         // La ventana, la criatura y las piezas de Panel.xaml que cambian mientras se usa.
         readonly Window ventana;
@@ -37,6 +38,9 @@ namespace CriaturaApp
         // centra el panel.
         string destino = "";
         double centro;
+        // Por qué no se pudo enviar la última idea, y hasta cuándo se muestra.
+        string aviso = "";
+        DateTime avisoHasta;
 
         // Crea el panel a partir de Panel.xaml. carpeta: donde está ese archivo.
         public static Panel Cargar(Cuerpo cuerpo, string carpeta)
@@ -189,7 +193,7 @@ namespace CriaturaApp
             Action<string, string> opcion = delegate(string id, string nombre)
             {
                 MenuItem m = new MenuItem { Header = nombre, Style = (Style)FindResource("OpcionMenu"), IsChecked = id == destino };
-                m.Click += delegate { destino = id; Refrescar(); texto.Focus(); };
+                m.Click += delegate { destino = id; avisoHasta = DateTime.MinValue; Refrescar(); texto.Focus(); };
                 menu.Items.Add(m);
             };
             // Primero las conversaciones abiertas. VS Code y la terminal solo salen si Windows sabe abrir
@@ -226,6 +230,17 @@ namespace CriaturaApp
                 destinoTexto.Text = Textos.Di("Guardar para después", "Save for later");
                 ayuda.Text = Textos.Di("Queda en tu lista. Pídele a Claude /criatura:ideas cuando quieras.", "Stays on your list. Ask Claude /criatura:ideas anytime.");
             }
+            // Un aviso reciente tiene preferencia sobre la explicación.
+            if (DateTime.Now < avisoHasta) ayuda.Text = aviso;
+        }
+
+        // Explica por qué no se pudo enviar una idea. Se ve unos segundos aunque el panel se ponga al día
+        // mientras tanto.
+        void Avisar(string motivo)
+        {
+            aviso = motivo;
+            avisoHasta = DateTime.Now.AddSeconds(SEGUNDOS_AVISO);
+            ayuda.Text = aviso;
         }
 
         // ------------------------------------------------------------ enviar
@@ -259,7 +274,7 @@ namespace CriaturaApp
         {
             if (t.Length > MAXIMO_ENLACE)
             {
-                ayuda.Text = Textos.Di("Es demasiado larga para abrirla así. Elige una conversación abierta o guárdala.", "Too long to open this way. Pick an open conversation or save it.");
+                Avisar(Textos.Di("Es demasiado larga para abrirla así. Elige una conversación abierta o guárdala.", "Too long to open this way. Pick an open conversation or save it."));
                 return false;
             }
             // Codifica el texto para que los espacios y símbolos no rompan el enlace. La terminal recibe
@@ -273,13 +288,14 @@ namespace CriaturaApp
         }
 
         // Envía una idea de la lista. Si el destino actual es guardar, elige otro. La manda a la
-        // conversación o abre una nueva y la marca como entregada.
+        // conversación o abre una nueva y la marca como entregada. Si no hay a dónde enviarla, lo dice.
         void EnviarGuardada(Idea i)
         {
             if (destino == A_GUARDAR) destino = DestinoInicial();
             Sesion q = SesionElegida();
             if (q != null) cuerpo.Datos.Reenviar(i, q.Id);
-            else if (destino != A_GUARDAR && AbrirConversacion(i.Texto, destino, i.Proyecto)) cuerpo.Datos.MarcarEntregada(i);
+            else if (destino == A_GUARDAR) Avisar(Textos.Di("No hay ninguna conversación abierta. Abre Claude y vuelve a pulsar Enviar.", "No conversation is open. Open Claude and press Send again."));
+            else if (AbrirConversacion(i.Texto, destino, i.Proyecto)) cuerpo.Datos.MarcarEntregada(i);
             Refrescar();
         }
 

@@ -125,7 +125,6 @@ namespace CriaturaApp
         public static readonly string[] NOTA = { "..xx.", "..x.x", "..x..", "xxx..", "xxx.." };
         public static readonly string[] ESTRELLA = { "..x..", "..x..", "xxxxx", "..x..", "..x.." };
         public static readonly string[] BURBUJA = { ".xxx.", "x...x", "x.x.x", "x...x", ".xxx." };
-        public static readonly string[] LISTO = { "....x", "...xx", "x.xx.", "xxx..", ".x..." };
 
         // Cuántos segundos dura cada gesto. Cuando pasan, Cuerpo o Amigo lo dan por terminado.
         public static double Duracion(Gesto g)

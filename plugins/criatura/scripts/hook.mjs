@@ -276,8 +276,9 @@ function avisoReparto(entrada, { nueva = false } = {}) {
 
 // ---------------------------------------------------------------- ideas
 
-// Toma las ideas dirigidas a esta sesión. Mover el archivo es atómico, así que
-// aunque dos hooks miren a la vez, cada idea se entrega una sola vez.
+// Toma las ideas dirigidas a esta sesión. Crear un archivo que no debe existir solo le sale bien a uno, así
+// que aunque varios hooks miren a la vez, cada idea se entrega una sola vez. Mover el archivo no sirve para
+// esto: en Windows a veces les sale bien a dos.
 function tomarIdeas(sesion) {
   // Lista las ideas pendientes, de la más antigua a la más nueva.
   if (!sesion) return [];
@@ -289,20 +290,22 @@ function tomarIdeas(sesion) {
   }
 
   const tomadas = [];
-  // Se queda solo con las que van a esta conversación y tienen texto. Moverlas a «entregadas» es lo que las
-  // reserva; después se anota la hora de entrega.
+  // Se queda solo con las que van a esta conversación y tienen texto. Crear su copia en «entregadas», con la
+  // hora de entrega, es lo que las reserva; después se quita la pendiente.
   for (const nombre of nombres) {
     const origen = path.join(PENDIENTES, nombre);
     const idea = leerJson(origen);
     if (typeof idea?.texto !== 'string' || !idea.texto.trim() || idea.para !== sesion) continue;
-    const destino = path.join(ENTREGADAS, nombre);
     try {
-      fs.renameSync(origen, destino);
-    } catch {
-      continue; // otro hook se adelantó
+      fs.writeFileSync(path.join(ENTREGADAS, nombre), JSON.stringify({ ...idea, entregada: Date.now() }), { flag: 'wx' });
+      tomadas.push(idea);
+    } catch (error) {
+      if (error.code !== 'EEXIST') continue; // no se pudo guardar: sigue pendiente para otra vez
     }
-    fs.writeFileSync(destino, JSON.stringify({ ...idea, entregada: Date.now() }));
-    tomadas.push(idea);
+    // También la quita si se adelantó otro hook, por si aquel se cortó antes de hacerlo.
+    try {
+      fs.rmSync(origen, { force: true });
+    } catch { /* alguien la está leyendo: la quitará el próximo hook */ }
   }
   return tomadas;
 }

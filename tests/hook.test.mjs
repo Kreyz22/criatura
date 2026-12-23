@@ -111,13 +111,27 @@ test('entrega la idea a mitad de tarea y una sola vez', async () => {
   assert.deepEqual(enCarpeta('entregadas'), ['001.json']);
 });
 
-// Claude Code puede lanzar varios hooks a la vez. Seis compiten por la misma idea y solo uno debe
-// entregarla.
-test('dos hooks a la vez no duplican la idea', async () => {
-  dejarIdea('Solo una vez');
+// Claude Code puede lanzar varios hooks a la vez. Seis compiten por las mismas ocho ideas, y cada una debe
+// entregarla solo uno.
+test('varios hooks a la vez no duplican ninguna idea', async () => {
+  const ideas = Array.from({ length: 8 }, (_, i) => `Idea número ${i}.`);
+  ideas.forEach((texto, i) => dejarIdea(texto, 'sesion-1', `00${i}`));
   const entrada = { ...base, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {}, tool_response: {} };
   const salidas = await Promise.all(Array.from({ length: 6 }, () => correr(entrada)));
-  assert.equal(salidas.filter((s) => s.salida.includes('Solo una vez')).length, 1);
+  assert.deepEqual(ideas.map((texto) => salidas.filter((s) => s.salida.includes(texto)).length), ideas.map(() => 1));
+  assert.deepEqual(enCarpeta('pendientes'), []);
+  assert.equal(enCarpeta('entregadas').length, 8);
+});
+
+// Si otro hook ya reservó la idea pero se cortó antes de quitarla de pendientes, no se repite: solo se
+// termina de quitar.
+test('una idea ya reservada no se entrega otra vez', async () => {
+  dejarIdea('Ya entregada');
+  fs.mkdirSync(path.join(casa, 'ideas', 'entregadas'), { recursive: true });
+  fs.copyFileSync(path.join(casa, 'ideas', 'pendientes', '001.json'), path.join(casa, 'ideas', 'entregadas', '001.json'));
+  const { salida } = await correr({ ...base, hook_event_name: 'UserPromptSubmit' });
+  assert.equal(salida, '');
+  assert.deepEqual(enCarpeta('pendientes'), []);
 });
 
 // Cada idea va a la conversación elegida en el panel. Las demás no la tocan.

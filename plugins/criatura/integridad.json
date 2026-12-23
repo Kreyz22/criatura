@@ -1,22 +1,22 @@
 {
   "archivos": {
     "hooks/hooks.json": "2f3422314235f087fbf805cbf2f48497dfd25e4a0550bd55a001c29fed4366fc",
-    ".claude-plugin/plugin.json": "188de50a6554760a1f2702b93e203d8538efeafa07a7e02b377dde3b89da32f4",
+    ".claude-plugin/plugin.json": "6111c0b3176feb33dd3b560f10efb66b891687929e3c3803b97e682dec5c1de3",
     "agents/lupa.md": "1da55a0eefc435fe20ec6ad5601b6df27ff713e685812254a5132c4f9327fc38",
     "agents/tecla.md": "cfb3427190ac817d43d27d66f7490bd298031c4df1643e90bd9d1380bbbbedeb",
     "agents/chispa.md": "827ab5014d2b58894443878202255a9fddf745bd759bd29ed1bdcc4a2c86f5c9",
-    "scripts/hook.mjs": "679b492542472d3fef32df2df272b6e1c2a7c30089071f2c0bd076a6d604c46c",
+    "scripts/hook.mjs": "63acef26311bddb3bc8ac41ab124cc957c4726482e7ff066572c713b8a2e2f17",
     "scripts/ideas.mjs": "4debf49326962b8be73bcc413a8d9db3b2155f0836c2349f1504f05dd7d00fde",
     "scripts/vscode.mjs": "7b4f83390b55d711881d57d8d46a5886dc692ea7beac751ef3d84b8ac1de8019",
     "app/Criatura.ps1": "8a730da3b45835d6e511c9d8fae09ace29faa3d5de4036d7ec95dd625f44652f",
     "app/Amigos.cs": "f33a87c1e1bdb5bdbf0459078ca5f5a07de4024ef55f5cb61d2ac076f864c67a",
-    "app/Datos.cs": "d45abcd2cf6145e1f68243de67278ff0917302d2a08fe923f637b6c27c902210",
-    "app/Dibujo.cs": "32be5927d53c531bb06abd0ca382acc0956cbbb69398c0ae28d78e1da37b4576",
-    "app/Cuerpo.cs": "3b79e62cf4523cc89b0c089a8c8d685b41cd74fd3262022034a37c3ce8a62004",
-    "app/Ventanas.cs": "f3b27ba07ece0c2b8da5ad7d46438d51d3d98676cfb491742b4fd446fbb8aad4",
-    "app/Panel.cs": "3424686a198b0dd9275d77226477995e3a12e5179390f05ee38e4a46cb65b3bc",
+    "app/Datos.cs": "cdba0702bf54e0a7a24174442e919d7c24b369b49ee3c8b194be27afe49040be",
+    "app/Dibujo.cs": "2725607c8ca2b982d7bce5f5b3b8f17fa7c66015bc0a84745a9661482cd832d8",
+    "app/Cuerpo.cs": "c51a3476ab2852038c142ba648d6d29c21ef5de1a031cdb7e517db91f72669e8",
+    "app/Ventanas.cs": "06d6a57fe7cfa9a05d6faa15641ac86a0836ff88ad07d039c9e2293b35cc1c82",
+    "app/Panel.cs": "9ed9784b55a140a6fa93488f7b05957e078657559f66b6462f5e2139ac2435d9",
     "app/Panel.xaml": "1ed4f3b8fba3e396cf19592eab067d56c853e7ce3ed864075645d2964987b593",
     "vscode/extension.js": "22194d424e8a63746ff14e335c8701ee5193d336d92603bc47199ded9c07d21e",
-    "vscode/package.json": "b9d78ff7e5bf158d4a2c1f04fa9c83528fbd8a7f49a4b449531d2831de38926d"
+    "vscode/package.json": "bdccbfc40c855a746959f989dbed4287ddc7a9be5cb98ccc681745bf72810933"
   }
 }
