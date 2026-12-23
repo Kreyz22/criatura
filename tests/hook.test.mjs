@@ -20,7 +20,7 @@ const base = { session_id: 'sesion-1', cwd: 'C:\\demo' };
 
 function lanzar(entrada, args = [], env = {}) {
   const proceso = spawn(process.execPath, [HOOK, ...args], {
-    env: { ...process.env, CLAUDE_CODE_REMOTE: '', CLAUDE_CODE_ENTRYPOINT: 'cli', CRIATURA_DIR: casa, CRIATURA_SIN_CUERPO: '1', ...env },
+    env: { ...process.env, CLAUDE_CODE_REMOTE: '', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ATTENDED: '1', CRIATURA_DIR: casa, CRIATURA_SIN_CUERPO: '1', ...env },
   });
   let salida = '';
   let error = '';
@@ -110,7 +110,7 @@ test('los subagentes no se quedan con las ideas', async () => {
   dejarIdea('Para el principal');
   const { salida } = await correr({ ...base, agent_id: 'sub-1', hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {} });
   assert.equal(salida, '');
-  assert.equal(eventos()[0].a, 1);
+  assert.equal(eventos()[0].a, 'sub-1');
 });
 
 test('al terminar, una idea pendiente hace que Claude siga', async () => {
@@ -138,7 +138,8 @@ test('la espera se retira cuando empieza otro turno', async () => {
 });
 
 test('en "claude -p" no se queda esperando', async () => {
-  for (const env of [{ CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-py' }, { CLAUDE_CODE_ENTRYPOINT: '' }]) {
+  for (const env of [{ CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-py' }, { CLAUDE_CODE_ENTRYPOINT: '' },
+    { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_SESSION_ATTENDED: '0' }]) {
     const inicio = Date.now();
     assert.equal((await correr({ ...base, hook_event_name: 'Stop' }, ['esperar'], env)).codigo, 0);
     assert.ok(Date.now() - inicio < 1500);
@@ -206,4 +207,74 @@ test('SessionStart avisa si un archivo del plugin no coincide, y calla si no hay
 
   const limpio = await correr({ ...base, hook_event_name: 'SessionStart' }, [], { CRIATURA_MANIFIESTO: path.join(casa, 'no-existe.json') });
   assert.equal(limpio.salida, '');
+});
+
+const configurar = (datos) => fs.writeFileSync(path.join(casa, 'config.json'), JSON.stringify(datos));
+const contexto = (salida) => (salida ? JSON.parse(salida).hookSpecificOutput?.additionalContext ?? '' : '');
+
+test('sigue a cada ayudante: quién llega, qué se le encarga y cuándo vuelve', async () => {
+  const secreto = 'CLAVE-SECRETA-123';
+  const pedido = { description: 'Buscar los formularios', subagent_type: 'criatura:lupa', prompt: secreto };
+  await correr({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: pedido });
+  await correr({ ...base, hook_event_name: 'SubagentStart', agent_id: 'ag1', agent_type: 'criatura:lupa' });
+  await correr({ ...base, hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: pedido, tool_response: { status: 'async_launched', agentId: 'ag1', prompt: secreto } });
+  await correr({ ...base, hook_event_name: 'PreToolUse', agent_id: 'ag1', agent_type: 'criatura:lupa', tool_name: 'Read', tool_input: { file_path: 'C:\\demo\\a.js' } });
+  await correr({ ...base, hook_event_name: 'SubagentStop', agent_id: 'ag1', agent_type: 'criatura:lupa', last_assistant_message: secreto });
+
+  const [encarga, llega, lanzado, lee, vuelve] = eventos();
+  assert.deepEqual([encarga.e, encarga.c, encarga.g, encarga.d, encarga.a], ['usa', 'agente', 'criatura:lupa', 'Buscar los formularios', undefined]);
+  assert.deepEqual([llega.e, llega.a, llega.g], ['llega', 'ag1', 'criatura:lupa']);
+  assert.deepEqual([lanzado.e, lanzado.de, lanzado.fin], ['hizo', 'ag1', undefined]);
+  assert.deepEqual([lee.a, lee.c], ['ag1', 'lee']);
+  assert.deepEqual([vuelve.e, vuelve.a], ['vuelve', 'ag1']);
+  assert.ok(!fs.readFileSync(path.join(casa, 'eventos.jsonl'), 'utf8').includes(secreto));
+});
+
+test('un id de ayudante raro se cambia por uno seguro y siempre igual', async () => {
+  for (const evento of ['SubagentStart', 'SubagentStop']) await correr({ ...base, hook_event_name: evento, agent_id: '../fuera@equipo', agent_type: 'x' });
+  const [a, b] = eventos();
+  assert.match(a.a, /^[0-9a-f]{16}$/);
+  assert.equal(a.a, b.a);
+});
+
+test('solo pide repartir el trabajo si la persona lo activó', async () => {
+  const mensaje = { ...base, hook_event_name: 'UserPromptSubmit' };
+  assert.equal((await correr({ ...base, hook_event_name: 'SessionStart' })).salida, '');
+  assert.equal((await correr(mensaje)).salida, '');
+
+  configurar({ repartir: true });
+  const texto = contexto((await correr(mensaje)).salida);
+  assert.match(texto, /subagentes/);
+  assert.match(texto, /no autoriza nada nuevo/);
+  assert.equal((await correr(mensaje)).salida, '', 'se dice una sola vez');
+
+  configurar({ repartir: false });
+  assert.match(contexto((await correr(mensaje)).salida), /apagó/);
+  assert.equal((await correr(mensaje)).salida, '');
+});
+
+test('al abrir una conversación ya sabe que puede repartir, y una idea también lo pide', async () => {
+  configurar({ repartir: true });
+  assert.match(contexto((await correr({ ...base, hook_event_name: 'SessionStart' })).salida), /criatura:lupa/);
+  dejarIdea('Haz tres páginas');
+  const texto = contexto((await correr({ ...base, hook_event_name: 'UserPromptSubmit' })).salida);
+  assert.match(texto, /Haz tres páginas/);
+  assert.match(texto, /subagentes/);
+  assert.match(texto, /pide confirmación en el chat/);
+
+  await correr({ ...base, hook_event_name: 'SessionEnd' });
+  assert.deepEqual(enCarpeta('../sesiones'), []);
+});
+
+test('no pide repartir a los subagentes ni a los programas sin persona', async () => {
+  configurar({ repartir: true });
+  assert.equal((await correr({ ...base, hook_event_name: 'SessionStart' }, [], { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' })).salida, '');
+  assert.equal((await correr({ ...base, agent_id: 'ag1', hook_event_name: 'UserPromptSubmit' })).salida, '');
+});
+
+test('todos los archivos de código están en la lista de integridad', async () => {
+  const raiz = path.join(path.dirname(HOOK), '..');
+  const { archivos } = JSON.parse(fs.readFileSync(path.join(raiz, 'integridad.json'), 'utf8'));
+  for (const carpeta of ['app', 'agents', 'scripts', 'hooks'])
+    for (const nombre of fs.readdirSync(path.join(raiz, carpeta))) assert.ok(archivos[`${carpeta}/${nombre}`], `falta ${carpeta}/${nombre}`);
 });

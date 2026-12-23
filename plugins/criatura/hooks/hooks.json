@@ -1,5 +1,5 @@
 {
-  "description": "Cuenta a la criatura qué hace Claude y le entrega a Claude las ideas que escribes en ella.",
+  "description": "Cuenta a la criatura qué hacen Claude y sus ayudantes, y le entrega a Claude las ideas que escribes en ella.",
   "hooks": {
     "SessionStart": [
       {
@@ -37,6 +37,20 @@
       }
     ],
     "PermissionRequest": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs"], "async": true, "timeout": 10 }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs"], "async": true, "timeout": 10 }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs"], "async": true, "timeout": 10 }

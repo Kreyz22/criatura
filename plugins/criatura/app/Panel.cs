@@ -23,7 +23,8 @@ namespace CriaturaApp
         readonly TextBox texto;
         readonly TextBlock pista, estado, destinoTexto, ayuda;
         readonly Rectangle luz;
-        readonly StackPanel ideas, actividad;
+        readonly StackPanel ideas, actividad, amigos;
+        readonly Rectangle marcaReparto;
         readonly Button enviar;
         string destino = "";
         double centro;
@@ -49,18 +50,24 @@ namespace CriaturaApp
             luz = Pieza<Rectangle>("Luz");
             ideas = Pieza<StackPanel>("Ideas");
             actividad = Pieza<StackPanel>("Actividad");
+            amigos = Pieza<StackPanel>("Amigos");
+            marcaReparto = Pieza<Rectangle>("MarcaReparto");
             enviar = Pieza<Button>("Enviar");
 
             pista.Text = Textos.Di("Cuéntame una idea o algo que quieras agregar…", "Tell me an idea or something to add…");
             enviar.Content = Textos.Di("Enviar", "Send");
             Pieza<TextBlock>("TituloIdeas").Text = Textos.Di("Tus ideas", "Your ideas");
             Pieza<TextBlock>("TituloActividad").Text = Textos.Di("Lo que voy haciendo", "What I'm doing");
+            Pieza<TextBlock>("TituloAmigos").Text = Textos.Di("Mis amigos", "My friends");
+            Pieza<TextBlock>("TextoReparto").Text = Textos.Di("Repartir el trabajo con mis amigos", "Share the work with my friends");
+            Pieza<TextBlock>("NotaReparto").Text = Textos.Di("Más rápido en lo grande, pero gasta más de tu plan.", "Faster on big requests, but uses more of your plan.");
             Button cerrar = Pieza<Button>("Cerrar");
             cerrar.ToolTip = Textos.Di("Cerrar (Esc)", "Close (Esc)");
 
             cerrar.Click += delegate { Ocultar(); };
             enviar.Click += delegate { Enviar(); };
             Pieza<Button>("Destino").Click += delegate { ElegirDestino(); };
+            Pieza<Button>("Reparto").Click += delegate { cuerpo.CambiarReparto(); };
             texto.TextChanged += delegate { AlEscribir(); };
             ventana.PreviewKeyDown += Tecla;
             ventana.SizeChanged += delegate { Colocar(); };
@@ -231,12 +238,48 @@ namespace CriaturaApp
             luz.Fill = Colores.Antena(cuerpo.Animo);
             estado.Text = FraseEstado();
             MostrarDestino();
+            marcaReparto.Visibility = cuerpo.Datos.Opcion("repartir", false) ? Visibility.Visible : Visibility.Hidden;
+            LlenarAmigos();
             LlenarIdeas();
             LlenarActividad();
         }
 
+        // Quién está ayudando ahora y con qué. Sin ayudantes, la sección no ocupa sitio.
+        void LlenarAmigos()
+        {
+            amigos.Children.Clear();
+            List<Ayudante> lista = cuerpo.Pandilla.Ayudantes;
+            Visibility v = lista.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Pieza<TextBlock>("TituloAmigos").Visibility = v;
+            amigos.Visibility = v;
+            foreach (Ayudante a in lista)
+            {
+                TextBlock lado = new TextBlock { Text = Haciendo(a), Foreground = Colores.Suave, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+                amigos.Children.Add(Fila(Colores.De(a.Especie).Piel, a.Nombre + (a.Tarea == "" ? "" : ": " + a.Tarea), lado));
+            }
+        }
+
+        string Haciendo(Ayudante a)
+        {
+            if (cuerpo.EsperaPermiso(a)) return Textos.Di("espera tu permiso", "waiting for you");
+            switch (a.Paso == null ? "" : a.Paso.Categoria)
+            {
+                case "": return Textos.Di("empezando", "starting");
+                case "escribe": return Textos.Di("escribiendo", "writing");
+                case "lee": return Textos.Di("leyendo", "reading");
+                case "busca": return Textos.Di("buscando", "searching");
+                case "ejecuta": return Textos.Di("ejecutando", "running");
+                case "web": return Textos.Di("en la web", "on the web");
+                default: return Textos.Di("trabajando", "working");
+            }
+        }
+
         string FraseEstado()
         {
+            int ayudan = cuerpo.Pandilla.Ayudantes.Count;
+            if (ayudan > 0 && cuerpo.Animo != Animo.Permiso)
+                return ayudan == 1 ? Textos.Di("Un amigo está ayudando", "A friend is helping")
+                    : ayudan + Textos.Di(" amigos trabajan a la vez", " friends are working at once");
             switch (cuerpo.Animo)
             {
                 case Animo.Permiso: return Textos.Di("Claude espera tu permiso", "Claude is waiting for you");
@@ -329,11 +372,17 @@ namespace CriaturaApp
         static Brush ColorPaso(Evento e)
         {
             if (e.Tipo == "fallo") return Colores.Rojo;
-            if (e.Tipo == "termina") return Colores.Verde;
+            if (e.Tipo == "termina" || e.Tipo == "vuelve") return Colores.Verde;
             return e.Categoria == "escribe" || e.Tipo == "idea" ? Colores.Ambar : Colores.Linea;
         }
 
         static string FrasePaso(Evento e)
+        {
+            if (e.Tipo == "vuelve") return e.Quien + Textos.Di(" terminó", " finished") + (e.Detalle == "" ? "" : ": " + e.Detalle);
+            return (e.Quien == "" ? "" : e.Quien + ": ") + QueHizo(e);
+        }
+
+        static string QueHizo(Evento e)
         {
             if (e.Tipo == "termina") return Textos.Di("Terminé la tarea", "Finished the task");
             if (e.Tipo == "idea") return Textos.Di("Recibí tu idea", "Got your idea");

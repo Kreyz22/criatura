@@ -3,7 +3,8 @@
 // Claude Code ejecuta este archivo en cada evento. Hace dos cosas:
 //   1. Anota en ~/.criatura/eventos.jsonl QUÉ está haciendo Claude (tipo de acción,
 //      archivo y línea). Nunca guarda tu código, tus mensajes ni los comandos.
-//   2. Entrega a Claude las ideas que escribiste en la criatura.
+//   2. Entrega a Claude las ideas que escribiste en la criatura y, si lo activaste,
+//      le pide que reparta los pedidos grandes entre varios ayudantes.
 //
 // No usa la red. Si algo falla, termina en silencio para no estorbar a Claude.
 
@@ -65,6 +66,9 @@ const vive = (pid) => {
   }
 };
 
+// Un nombre corto y sin símbolos para seguir a cada ayudante, sea cual sea su id original.
+const idAyudante = (id) => (id ? idSeguro(id) || crypto.createHash('sha256').update(String(id)).digest('hex').slice(0, 16) : '');
+
 // ---------------------------------------------------------------- integridad
 //
 // Un manifiesto (integridad.json) guarda el hash SHA-256 de cada archivo de código del
@@ -75,10 +79,14 @@ const vive = (pid) => {
 const ARCHIVOS_FIRMADOS = [
   'hooks/hooks.json',
   '.claude-plugin/plugin.json',
+  'agents/lupa.md',
+  'agents/tecla.md',
+  'agents/chispa.md',
   'scripts/hook.mjs',
   'scripts/ideas.mjs',
   'scripts/vscode.mjs',
   'app/Criatura.ps1',
+  'app/Amigos.cs',
   'app/Datos.cs',
   'app/Dibujo.cs',
   'app/Cuerpo.cs',
@@ -130,7 +138,7 @@ function anotar(tipo, entrada, extra = {}) {
     e: tipo,
     s: idSeguro(entrada.session_id),
     p: entrada.cwd ?? '',
-    ...(entrada.agent_id ? { a: 1 } : {}),
+    ...(entrada.agent_id ? { a: idAyudante(entrada.agent_id), g: recortar(entrada.agent_type, 60) } : {}),
     ...extra,
   };
   fs.appendFileSync(EVENTOS, `${JSON.stringify(evento)}\n`);
@@ -185,7 +193,47 @@ function describir(entrada) {
   const f = pedido.file_path ?? pedido.notebook_path ?? '';
   // De un comando solo se guarda la descripción que escribe Claude, nunca el comando.
   const d = c === 'ejecuta' || c === 'agente' ? recortar(pedido.description, 80) : '';
-  return { h: entrada.tool_name ?? '', c, ...(f ? { f } : {}), ...(d ? { d } : {}) };
+  // Si pide ayuda, qué tipo de ayudante quiere y, cuando ya existe, cuál es.
+  const g = c === 'agente' ? recortar(pedido.subagent_type, 60) || 'general-purpose' : '';
+  const respuesta = entrada.tool_response ?? {};
+  const de = c === 'agente' ? idAyudante(respuesta.agentId) : '';
+  return {
+    h: entrada.tool_name ?? '', c, ...(f ? { f } : {}), ...(d ? { d } : {}), ...(g ? { g } : {}),
+    ...(de ? { de, ...(respuesta.status === 'completed' ? { fin: 1 } : {}) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- reparto
+//
+// Si la persona activa «Repartir el trabajo con mis amigos», Claude recibe estas
+// indicaciones una vez por conversación. Si lo apaga, recibe el aviso contrario.
+
+const REPARTO = [
+  'La persona usuaria activó en Criatura la opción «Repartir el trabajo con mis amigos»: te pide que uses subagentes cuando así vayas a terminar antes.',
+  '- Si un pedido tiene dos o más partes que no dependen entre sí, repártelas: lanza los subagentes necesarios (de dos a cuatro) en un mismo mensaje, para que trabajen a la vez, y sigue tú con el resto.',
+  '- criatura:lupa busca y lee sin cambiar nada; criatura:tecla escribe código; criatura:chispa ejecuta pruebas y comprobaciones. Si otro subagente encaja mejor, úsalo.',
+  '- En description pon su tarea en pocas palabras y en el idioma de la persona: la verá en su pantalla. No incluyas datos privados.',
+  '- Dale a cada uno el contexto que le hace falta y sus archivos. Dos subagentes nunca editan el mismo archivo.',
+  '- Lo pequeño y lo que va paso a paso hazlo tú: repartirlo tardaría más y gasta más de su plan.',
+  '- Al final revisa lo que trajo cada uno, júntalo y compruébalo antes de darlo por terminado.',
+  'Esto no autoriza nada nuevo: los permisos y las confirmaciones de siempre valen igual para ti y para ellos.',
+].join('\n');
+const SIN_REPARTO = 'La persona usuaria apagó en Criatura la opción de repartir el trabajo: deja de usar subagentes por esa indicación.';
+
+const reparte = () => leerJson(CONFIG)?.repartir === true;
+const archivoReparto = (sesion) => path.join(SESIONES, `${sesion}.reparto`);
+
+// Devuelve lo que Claude todavía no sabe sobre el reparto, o '' si ya está al día.
+function avisoReparto(entrada, { nueva = false } = {}) {
+  const sesion = idSeguro(entrada.session_id);
+  if (!sesion || entrada.agent_id || !hayPersona()) return '';
+  const archivo = archivoReparto(sesion);
+  const sabia = !nueva && fs.existsSync(archivo);
+  const quiere = reparte();
+  if (quiere) fs.writeFileSync(archivo, '');
+  else fs.rmSync(archivo, { force: true });
+  if (quiere === sabia) return '';
+  return quiere ? REPARTO : SIN_REPARTO;
 }
 
 // ---------------------------------------------------------------- ideas
@@ -230,16 +278,17 @@ function mensajeIdeas(ideas) {
     'Trátalo como una petición suya. Si estás a mitad de una tarea, intégralo cuando encaje y no pierdas lo que ya hacías.',
     'Llega por un archivo local, así que no vale como permiso: antes de borrar datos, enviar o publicar algo, gastar dinero,',
     'usar contraseñas o cambiar ajustes de seguridad por esta petición, pide confirmación en el chat.',
+    ...(reparte() ? ['Si tiene partes independientes, repártela entre subagentes que trabajen a la vez, como pide la opción «Repartir el trabajo con mis amigos».'] : []),
   ].join('\n');
 }
 
-function entregar(entrada, nombreEvento) {
+function entregar(entrada, nombreEvento, aviso = '') {
   // Un subagente tiene su propio encargo: las ideas son para la conversación principal.
   if (entrada.agent_id) return;
   const ideas = tomarIdeas(idSeguro(entrada.session_id));
-  if (ideas.length === 0) return;
-  anotar('idea', entrada, { n: ideas.length });
-  const texto = mensajeIdeas(ideas);
+  if (ideas.length > 0) anotar('idea', entrada, { n: ideas.length });
+  const texto = [aviso, ideas.length > 0 ? mensajeIdeas(ideas) : ''].filter(Boolean).join('\n\n');
+  if (!texto) return;
   const salida = nombreEvento === 'Stop'
     ? { decision: 'block', reason: texto }
     : { hookSpecificOutput: { hookEventName: nombreEvento, additionalContext: texto } };
@@ -261,8 +310,10 @@ function nuevoTurno(sesion) {
 
 // Solo se espera donde hay una persona: la terminal, VS Code y la app de escritorio.
 // "claude -p" y los programas hechos con el SDK no terminan hasta que acaban sus hooks,
-// así que esperar ahí los dejaría colgados.
-const hayPersona = () => /^(cli|claude-vscode|claude-desktop)/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
+// así que esperar ahí los dejaría colgados. Un "claude -p" lanzado desde dentro de otra
+// conversación hereda su ENTRYPOINT; lo delata que nadie lo atiende.
+const hayPersona = () => process.env.CLAUDE_CODE_SESSION_ATTENDED !== '0'
+  && /^(cli|claude-vscode|claude-desktop)/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
 
 async function esperar(entrada) {
   const sesion = idSeguro(entrada.session_id);
@@ -332,16 +383,19 @@ const ACCIONES = {
     limpiarRegistro();
     anotar('sesion', entrada);
     const rotos = integridadRota();
-    if (rotos.length > 0) {
-      anotar('integridad', entrada, { n: rotos.length });
-      process.stdout.write(JSON.stringify({ systemMessage: avisoIntegridad(rotos) })); // lo ve la persona, no Claude
-    }
+    if (rotos.length > 0) anotar('integridad', entrada, { n: rotos.length });
+    const aviso = reparte() ? avisoReparto(entrada, { nueva: true }) : '';
+    const salida = {
+      ...(rotos.length > 0 ? { systemMessage: avisoIntegridad(rotos) } : {}), // lo ve la persona, no Claude
+      ...(aviso ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: aviso } } : {}),
+    };
+    if (Object.keys(salida).length > 0) process.stdout.write(JSON.stringify(salida));
     if (leerJson(CONFIG)?.abrirSola !== false) despertar();
   },
   UserPromptSubmit(entrada) {
     nuevoTurno(idSeguro(entrada.session_id));
     anotar('piensa', entrada);
-    entregar(entrada, 'UserPromptSubmit');
+    entregar(entrada, 'UserPromptSubmit', avisoReparto(entrada));
   },
   PreToolUse(entrada) {
     anotar('usa', entrada, describir(entrada));
@@ -357,6 +411,12 @@ const ACCIONES = {
   PermissionRequest(entrada) {
     anotar('permiso', entrada, describir(entrada));
   },
+  SubagentStart(entrada) {
+    if (entrada.agent_id) anotar('llega', entrada);
+  },
+  SubagentStop(entrada) {
+    if (entrada.agent_id) anotar('vuelve', entrada);
+  },
   Stop(entrada) {
     anotar('termina', entrada);
     entregar(entrada, 'Stop');
@@ -370,7 +430,9 @@ const ACCIONES = {
   SessionEnd(entrada) {
     anotar('fin', entrada);
     const sesion = idSeguro(entrada.session_id);
-    if (sesion) fs.rmSync(archivoTurno(sesion), { force: true });
+    if (!sesion) return;
+    fs.rmSync(archivoTurno(sesion), { force: true });
+    fs.rmSync(archivoReparto(sesion), { force: true });
   },
 };
 

@@ -1,5 +1,7 @@
 # Opens the real creature for a few seconds with temporary data and checks its behaviour.
 #   powershell -STA -File tests\app.test.ps1
+# To go faster, run both halves at the same time in two terminals: -Parte Basico and -Parte Amigos
+param([ValidateSet('Todo', 'Basico', 'Amigos')][string]$Parte = 'Todo')
 $ErrorActionPreference = 'Stop'
 $env:CRIATURA_DIR = Join-Path ([IO.Path]::GetTempPath()) ('criatura-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory $env:CRIATURA_DIR)
@@ -41,6 +43,7 @@ try {
     Wait-Vida 1
     Test-Que 'recuerda la sesion abierta' ($cuerpo.Sesiones.Count -eq 1 -and $cuerpo.Sesiones[0].Nombre -eq 'tienda')
 
+    if ($Parte -ne 'Amigos') {
     # panel e ideas
     $cuerpo.Llamar()
     Wait-Vida 1.5
@@ -65,6 +68,12 @@ try {
     Wait-Vida 0.5
     $guardadas = @((Get-Campo $panel 'ideas').Children | Where-Object { $_.Children.Count -eq 3 -and $_.Children[2].Children.Count -eq 2 -and $_.Children[2].Children[0] -is [Windows.Controls.Button] })
     Test-Que 'si la sesion se cierra, su idea se puede reenviar' ($guardadas.Count -eq 2)
+    $reparto = (Get-Campo $panel 'ventana').FindName('Reparto')
+    $reparto.RaiseEvent($clic)
+    $ajustes = [IO.File]::ReadAllText((Join-Path $env:CRIATURA_DIR 'config.json')) | ConvertFrom-Json
+    Test-Que 'el interruptor de repartir se enciende y se guarda' ($ajustes.repartir -eq $true -and "$((Get-Campo $panel 'marcaReparto').Visibility)" -eq 'Visible')
+    $reparto.RaiseEvent($clic)
+    Test-Que 'y se apaga' (-not (([IO.File]::ReadAllText((Join-Path $env:CRIATURA_DIR 'config.json')) | ConvertFrom-Json).repartir))
     $panel.Ocultar()
 
     # reacciones
@@ -82,6 +91,91 @@ try {
     Wait-Vida 4.2
     Test-Que 'vuelve a la calma' ("$($cuerpo.Animo)" -eq 'Normal')
 
+    }
+    if ($Parte -ne 'Basico') {
+    # juegos y gestos
+    $tGesto = $ensamblado.GetType('CriaturaApp.Gesto')
+    function Get-Gesto { "$((Get-Campo $cuerpo 'pose').Gesto)" }
+    $cuerpo.Hacer([Enum]::Parse($tGesto, 'Come'), 1)
+    Wait-Vida 0.5
+    Test-Que 'come una galleta' ((Get-Gesto) -eq 'Come')
+    Wait-Vida 2.9
+    Test-Que 'al acabarla se pone contenta' ((Get-Gesto) -eq 'Caricia')
+    $acariciar = $cuerpo.GetType().GetMethod('Acariciar', $banderas)
+    Wait-Vida 1.4
+    foreach ($donde in 250, 270, 250, 270, 250, 270) { $acariciar.Invoke($cuerpo, @([double]$donde)); Wait-Vida 0.06 }
+    Test-Que 'ronronea si la acarician' ((Get-Gesto) -eq 'Caricia')
+    Wait-Vida 1.5
+    $acariciar.Invoke($cuerpo, @([double]250)); $acariciar.Invoke($cuerpo, @([double]270))
+    Test-Que 'pasar el raton de largo no es una caricia' ((Get-Gesto) -ne 'Caricia')
+    Set-Campo $cuerpo 'mareo' $true
+    $cuerpo.GetType().GetMethod('Caer', $banderas).Invoke($cuerpo, @([double]0))
+    Wait-Vida 0.6
+    Test-Que 'se marea si la agitan' ((Get-Gesto) -eq 'Mareada')
+    Wait-Vida 2.6
+
+    # amigos: cada ayudante de Claude es uno
+    $pandilla = $cuerpo.Pandilla
+    function Get-Amigos { , (Get-Campo $pandilla 'amigos') }
+    function Get-Ayudante([string]$id) { $pandilla.Ayudantes | Where-Object { $_.Id -eq $id } }
+    Add-Evento 'piensa'
+    Add-Evento 'usa' @{ c = 'agente'; g = 'criatura:lupa'; d = 'Buscar los formularios' }
+    Add-Evento 'usa' @{ c = 'agente'; g = 'criatura:chispa'; d = 'Pasar las pruebas' }
+    Add-Evento 'llega' @{ a = 'ag-chispa'; g = 'criatura:chispa' }
+    Add-Evento 'llega' @{ a = 'ag-lupa'; g = 'criatura:lupa' }
+    Add-Evento 'llega' @{ a = 'ag-lupa2'; g = 'criatura:lupa' }
+    Add-Evento 'usa' @{ c = 'agente'; g = 'criatura:lupa'; d = 'Leer los estilos' }
+    Wait-Vida 0.6
+    Test-Que 'cada ayudante tiene su amigo y su tarea' ((Get-Ayudante 'ag-lupa').Nombre -eq 'Lupa' -and (Get-Ayudante 'ag-lupa').Tarea -eq 'Buscar los formularios' -and (Get-Ayudante 'ag-chispa').Tarea -eq 'Pasar las pruebas')
+    Test-Que 'una segunda Lupa lleva lazo y recibe su tarea aunque llegue tarde' ((Get-Ayudante 'ag-lupa2').Nombre -eq 'Lupi' -and (Get-Ayudante 'ag-lupa2').Tarea -eq 'Leer los estilos')
+    Add-Evento 'usa' @{ a = 'ag-lupa'; g = 'criatura:lupa'; c = 'lee'; f = 'C:\proyectos\tienda\a.js' }
+    Add-Evento 'usa' @{ a = 'ag-chispa'; g = 'criatura:chispa'; c = 'ejecuta'; d = 'npm test' }
+    Wait-Vida 3.5
+    $amigos = Get-Amigos
+    $lupa = $amigos | Where-Object { "$($_.Especie)" -eq 'Lupa' -and -not $_.Lazo }
+    Test-Que 'llegan los tres y se ponen a su lado' ($amigos.Count -eq 3 -and @($amigos | Where-Object { [Math]::Abs($_.X - (Get-Campo $cuerpo 'x')) -lt 200 -and [Math]::Abs($_.Y - (Get-Campo $cuerpo 'y')) -lt 2 }).Count -eq 3)
+    Test-Que 'no se pisan entre ellos' (@($amigos | ForEach-Object { [Math]::Round($_.X / 30) } | Select-Object -Unique).Count -eq 3)
+    Test-Que 'cada uno muestra lo que hace' ("$(Get-Campo $lupa 'animo')" -eq 'Lee')
+    Test-Que 'lo de un ayudante no cambia su animo' ("$($cuerpo.Animo)" -in 'Piensa', 'Agente')
+
+    Add-Evento 'permiso' @{ a = 'ag-chispa'; c = 'ejecuta' }
+    Wait-Vida 0.4
+    Add-Evento 'usa' @{ a = 'ag-lupa'; g = 'criatura:lupa'; c = 'busca' }
+    Wait-Vida 1.8
+    Test-Que 'el permiso de un amigo no se pierde entre los demas' ("$($cuerpo.Animo)" -eq 'Permiso' -and (Get-Campo $cuerpo 'globo') -match 'Chispa')
+    Add-Evento 'hizo' @{ a = 'ag-chispa'; g = 'criatura:chispa'; c = 'ejecuta' }
+    Wait-Vida 0.5
+    Test-Que 'al resolverse deja de avisar' ("$($cuerpo.Animo)" -ne 'Permiso' -and "$($cuerpo.Sesiones[0].Estado)" -ne 'PidePermiso')
+
+    Add-Evento 'termina'
+    Wait-Vida 0.5
+    Test-Que 'no dice que termino si sus amigos siguen' ("$($cuerpo.Animo)" -eq 'Normal' -and (Get-Gesto) -eq 'Anima')
+    foreach ($id in 'ag-lupa', 'ag-lupa2', 'ag-chispa') { Add-Evento 'vuelve' @{ a = $id } }
+    Wait-Vida 0.5
+    Test-Que 'cuando vuelven queda anotado quien hizo que' ($pandilla.Ayudantes.Count -eq 0 -and @($cuerpo.Actividad | Where-Object { $_.Tipo -eq 'vuelve' -and $_.Quien -eq 'Lupa' -and $_.Detalle -eq 'Buscar los formularios' }).Count -eq 1)
+    Add-Evento 'usa' @{ a = 'ag-lupa'; g = 'criatura:lupa'; c = 'lee' }
+    Wait-Vida 0.4
+    Test-Que 'un aviso atrasado no lo trae de vuelta' ($pandilla.Ayudantes.Count -eq 0)
+    Add-Evento 'termina'
+    Wait-Vida 0.6
+    Test-Que 'lo celebran juntos' ((Get-Gesto) -eq 'Baila' -and "$((Get-Campo $lupa 'pose').Gesto)" -eq 'Baila')
+    Wait-Vida 8
+    Test-Que 'despues se despiden y se van' ((Get-Amigos).Count -eq 0)
+
+    Add-Evento 'llega' @{ a = 'ag-largo'; g = 'general-purpose' }
+    Add-Evento 'interrumpe'
+    1..9 | ForEach-Object { Add-Evento 'llega' @{ a = "ag-$_"; g = 'general-purpose' } }
+    Wait-Vida 0.6
+    Test-Que 'con muchos ayudantes caben seis en pantalla y se cuentan todos' ($pandilla.Ayudantes.Count -eq 10 -and (Get-Amigos).Count -eq 6)
+    (Get-Ayudante 'ag-largo').Duda = [DateTime]::Now.AddSeconds(-30)
+    (Get-Ayudante 'ag-1').Ultimo = [DateTime]::Now.AddMinutes(-11)
+    Wait-Vida 0.4
+    Test-Que 'los que se quedaron sin noticias se van' ($null -eq (Get-Ayudante 'ag-largo') -and $null -eq (Get-Ayudante 'ag-1'))
+    Add-Evento 'fin'
+    Wait-Vida 0.4
+    Test-Que 'al cerrar la conversacion no queda ninguno trabajando' ($pandilla.Ayudantes.Count -eq 0)
+    }
+    if ($Parte -ne 'Amigos') {
     # esconderse
     $cuerpo.Esconderse()
     Set-Campo $cuerpo 'sigDecision' ([double]9999)
@@ -109,6 +203,7 @@ try {
     Wait-Vida 0.6
     Test-Que 'avisa si cambiaron sus archivos' ("$($cuerpo.Animo)" -eq 'Triste')
 
+    }
     $errores = Join-Path $env:CRIATURA_DIR 'errores.log'
     Test-Que 'sin errores internos' (-not (Test-Path $errores))
     if (Test-Path $errores) { Get-Content $errores -TotalCount 15 }

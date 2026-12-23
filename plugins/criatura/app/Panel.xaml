@@ -157,6 +157,21 @@
       </DockPanel>
       <TextBlock x:Name="Ayuda" Foreground="{StaticResource Suave}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"/>
 
+      <!-- Interruptor: repartir los pedidos entre varios ayudantes -->
+      <Button x:Name="Reparto" Style="{StaticResource Boton}" Background="Transparent" HorizontalContentAlignment="Left" Padding="8,8" Margin="-8,8,-8,0">
+        <DockPanel>
+          <Border DockPanel.Dock="Left" Width="16" Height="16" Background="{StaticResource Hueco}" BorderBrush="{StaticResource Suave}" BorderThickness="2" VerticalAlignment="Top" Margin="0,1,10,0">
+            <Rectangle x:Name="MarcaReparto" Fill="{StaticResource Ambar}" Margin="2"/>
+          </Border>
+          <StackPanel>
+            <TextBlock x:Name="TextoReparto"/>
+            <TextBlock x:Name="NotaReparto" Foreground="{StaticResource Suave}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </DockPanel>
+      </Button>
+
+      <TextBlock x:Name="TituloAmigos" Style="{StaticResource Titulo}"/>
+      <StackPanel x:Name="Amigos"/>
       <TextBlock x:Name="TituloIdeas" Style="{StaticResource Titulo}"/>
       <StackPanel x:Name="Ideas"/>
       <TextBlock x:Name="TituloActividad" Style="{StaticResource Titulo}"/>

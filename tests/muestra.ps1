@@ -1,7 +1,9 @@
 # Renders every pose of the creature to a PNG, without opening a window.
 #   powershell -STA -File tests\muestra.ps1 -Salida poses.png
+#   powershell -STA -File tests\muestra.ps1 -Salida gestures.png -Hoja Gestos
+#   powershell -STA -File tests\muestra.ps1 -Salida friends.png -Hoja Amigos
 #   powershell -STA -File tests\muestra.ps1 -Salida icon.png -Icono
-param([Parameter(Mandatory)][string]$Salida, [double]$Celda = 6, [switch]$Icono)
+param([Parameter(Mandatory)][string]$Salida, [double]$Celda = 6, [switch]$Icono, [ValidateSet('Animos', 'Gestos', 'Amigos')][string]$Hoja = 'Animos')
 
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $PSScriptRoot '..\plugins\criatura\app\Criatura.ps1'
@@ -10,6 +12,8 @@ $tDibujo = $ensamblado.GetType('CriaturaApp.Dibujo')
 $tPose = $ensamblado.GetType('CriaturaApp.Pose')
 $tAnimo = $ensamblado.GetType('CriaturaApp.Animo')
 $tColores = $ensamblado.GetType('CriaturaApp.Colores')
+$tGesto = $ensamblado.GetType('CriaturaApp.Gesto')
+$tEspecie = $ensamblado.GetType('CriaturaApp.Especie')
 
 $visual = New-Object Windows.Media.DrawingVisual
 [Windows.Media.RenderOptions]::SetEdgeMode($visual, 'Aliased')
@@ -17,6 +21,8 @@ $dc = $visual.RenderOpen()
 $fondo = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(58, 64, 74))
 $anchoCelda = 200; $altoCelda = 190; $columnas = 5
 $animos = [Enum]::GetNames($tAnimo) + 'Camina', 'Asoma'
+if ($Hoja -eq 'Gestos') { $animos = [Enum]::GetNames($tGesto) }
+if ($Hoja -eq 'Amigos') { $animos = foreach ($quien in 'Lupa', 'Tecla', 'Chispa') { foreach ($que in 'Normal', 'Busca', 'Escribe', 'Feliz', 'Lazo') { "$quien $que" } } }
 if ($Icono) {
     $anchoCelda = 512; $altoCelda = 512; $columnas = 1; $animos = @('Escribe'); $Celda = 24
     $fondo = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(43, 36, 64))
@@ -31,7 +37,15 @@ for ($i = 0; $i -lt $animos.Count; $i++) {
     switch ($animos[$i]) {
         'Camina' { $pose.Camina = $true; $pose.MiraX = 1 }
         'Asoma' { $pose.Hundida = 0.38; $pose.MiraX = -1 }
-        default { $pose.Animo = [Enum]::Parse($tAnimo, $animos[$i]) }
+        default {
+            if ($Hoja -eq 'Gestos') { $pose.Gesto = [Enum]::Parse($tGesto, $animos[$i]); $pose.GestoT = 1.15 }
+            elseif ($Hoja -eq 'Amigos') {
+                $quien, $que = $animos[$i] -split ' '
+                $pose.Especie = [Enum]::Parse($tEspecie, $quien)
+                if ($que -eq 'Lazo') { $pose.Lazo = $true; $pose.Animo = [Enum]::Parse($tAnimo, 'Ejecuta') } else { $pose.Animo = [Enum]::Parse($tAnimo, $que) }
+            }
+            else { $pose.Animo = [Enum]::Parse($tAnimo, $animos[$i]) }
+        }
     }
     $margen = if ($Icono) { 80 } else { 20 }
     $pies = New-Object Windows.Point ($x + $anchoCelda / 2), ($y + $altoCelda - $margen)

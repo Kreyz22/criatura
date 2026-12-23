@@ -6,7 +6,7 @@
     {
       "name": "criatura",
       "source": "./plugins/criatura",
-      "description": "Una criatura que vive en tu escritorio, recibe tus ideas y muestra en VS Code lo que Claude va programando."
+      "description": "Una criatura que vive en tu escritorio, recibe tus ideas y muestra en VS Code lo que Claude va programando. Sus amigos se reparten el trabajo."
     }
   ]
 }

@@ -24,6 +24,13 @@ namespace CriaturaApp
         public string Tipo = "", Sesion = "", Proyecto = "", Categoria = "", Archivo = "", Detalle = "";
         public int Linea, Lineas;
 
+        // Solo si interviene un ayudante (subagente) de Claude.
+        public string Agente = "";     // quién lo hizo; vacío si fue la conversación principal
+        public string Oficio = "";     // qué tipo de ayudante es, o cuál se pide
+        public string Creado = "";     // el ayudante que nació de este encargo
+        public bool Acabado;           // el encargo ya volvió hecho
+        public string Quien = "";      // su nombre en pantalla
+
         public string NombreArchivo { get { return Archivo == "" ? "" : Path.GetFileName(Archivo); } }
     }
 
@@ -32,7 +39,8 @@ namespace CriaturaApp
     public class Sesion
     {
         public string Id = "", Proyecto = "";
-        public EstadoSesion Estado;
+        public EstadoSesion Estado, EstadoPrevio;
+        public string PermisoDe = "";  // qué ayudante espera el permiso; vacío si es la conversación
         public DateTime Ultimo;
 
         public string Nombre
@@ -130,6 +138,13 @@ namespace CriaturaApp
         // El id de sesión se usa para componer rutas (.turno): si no es un id limpio, fuera.
         static string IdSeguro(string s) { return s != null && soloId.IsMatch(s) ? s : ""; }
 
+        // Las versiones anteriores anotaban aquí un simple 1: eso no es un id.
+        static string IdDeAyudante(Dictionary<string, object> d, string clave)
+        {
+            object v;
+            return d.TryGetValue(clave, out v) ? IdSeguro(v as string) : "";
+        }
+
         // ------------------------------------------------------------ preferencias
 
         public bool Opcion(string clave, bool porDefecto)
@@ -212,6 +227,10 @@ namespace CriaturaApp
                 Detalle = Limpio(Texto(d, "d"), 200),
                 Linea = (int)Numero(d, "l"),
                 Lineas = (int)Numero(d, "n"),
+                Agente = IdDeAyudante(d, "a"),
+                Oficio = Limpio(Texto(d, "g"), 80),
+                Creado = IdDeAyudante(d, "de"),
+                Acabado = Numero(d, "fin") == 1,
             };
         }
 

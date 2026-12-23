@@ -54,12 +54,13 @@ namespace CriaturaApp
         const double ANDAR = 70, CORRER = 430, GRAVEDAD = 2600;
         const double SITIO_PARA_GLOBO = 64;
         const double SEGUNDOS_HASTA_ESCONDERSE = 25, SEGUNDOS_HASTA_DORMIR = 240, SEGUNDOS_TRABAJO_MAXIMO = 600;
-        static readonly string[] SIMBOLOS = { "{ }", ";", "</>", "=>", "( )", "+", "//" };
+        const double SEGUNDOS_PARA_AVISAR = 1.5, REBOTE = 0.6;
 
         public readonly Almacen Datos = new Almacen();
         public readonly List<Sesion> Sesiones = new List<Sesion>();
         public readonly List<Evento> Actividad = new List<Evento>();
         public Animo Animo = Animo.Normal;
+        public readonly Pandilla Pandilla;
 
         readonly string carpeta;
         readonly Lienzo lienzo = new Lienzo();
@@ -82,15 +83,22 @@ namespace CriaturaApp
 
         // ritmo interno
         double ahora, anterior, sigDecision, sigEventos, sigVigilancia, sigLatido, sigParpadeo, finParpadeo, sigParticula;
-        double animoHasta = double.MaxValue, ultimaNoticia, permisoDesde = -1, aplastadaHasta;
+        double animoHasta = double.MaxValue, ultimaNoticia, aplastadaHasta;
+        readonly Dictionary<string, double> permisos = new Dictionary<string, double>(); // quién espera y desde cuándo
         string globo = "", archivoGlobo = "", proyectoGlobo = "";
         int lineaGlobo;
-        double globoHasta;
+        double globoDesde, globoHasta;
         Rect zonaGlobo = Rect.Empty;
+
+        // juegos
+        double gestoDesde;
+        readonly Vaiven caricias = new Vaiven(12, 3), sacudidas = new Vaiven(30, 4);
+        bool mareo, lanzada;
 
         public Cuerpo(string carpetaApp)
         {
             carpeta = carpetaApp;
+            Pandilla = new Pandilla(this);
             Title = "Criatura";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -112,12 +120,16 @@ namespace CriaturaApp
         static Rect Area { get { return SystemParameters.WorkArea; } }
         public bool PanelAbierto { get { return panel.IsVisible; } }
         bool Trabaja { get { return Animo == Animo.Piensa || (Animo >= Animo.Escribe && Animo <= Animo.Otra); } }
+        public double CentroX { get { return x; } }
+        public double Destino { get { return destinoX; } }
+        // El suelo donde está o al que va, para que sus amigos se pongan al lado.
+        public Rect Piso { get { Rect r; if (!Superficie(destinoSuelo, out r)) Superficie(Suelo.Pantalla, out r); return r; } }
 
         // ------------------------------------------------------------ nacer y morir
 
         public void Nacer(bool llamar)
         {
-            x = Area.Right - 260;
+            x = destinoX = Area.Right - 260;
             y = Area.Bottom;
             Left = x - ANCHO / 2;
             Top = y - ALTO;
@@ -174,9 +186,10 @@ namespace CriaturaApp
             Decidir();
             Moverse(dt);
             Gesticular(dt);
+            Pandilla.Vivir(ahora, dt);
             Ventanas.Mover(this, x - ANCHO / 2, y - ALTO);
             lienzo.InvalidateVisual();
-            bool tranquila = !enElAire && !agarrada && particulas.Count == 0 && !Trabaja && Math.Abs(hundida - hundidaMeta) < 0.01 && !pose.Camina;
+            bool tranquila = !enElAire && !agarrada && particulas.Count == 0 && !Trabaja && !Pandilla.Hay && pose.Gesto == Gesto.Ninguno && Math.Abs(hundida - hundidaMeta) < 0.01 && !pose.Camina;
             ritmo.Interval = TimeSpan.FromMilliseconds(tranquila ? 66 : 33);
         }
 
@@ -188,23 +201,28 @@ namespace CriaturaApp
                 apartada = aparte;
                 Visibility = aparte ? Visibility.Hidden : Visibility.Visible;
                 tirador.Visibility = Visibility;
+                Pandilla.Mostrar(Visibility);
             }
             if (apartada) return;
 
             code = Ventanas.BuscarCode(proyectoGlobo == "" ? "" : new Sesion { Proyecto = proyectoGlobo }.Nombre);
             Ventanas.Encima(this);
             Ventanas.Encima(tirador);
+            Pandilla.Encima();
             tirador.Actualizar(Animo, Datos.CuantasPendientes());
         }
 
         void ActualizarAnimo()
         {
             // Muchas peticiones se aprueban solas: solo avisa si sigue esperando.
-            if (permisoDesde >= 0 && ahora - permisoDesde > 1.5 && Animo != Animo.Permiso)
+            string quien = permisos.Keys.FirstOrDefault(k => ahora - permisos[k] > SEGUNDOS_PARA_AVISAR);
+            if (quien != null && Animo != Animo.Permiso)
             {
-                Sentir(Animo.Permiso, double.MaxValue);
-                Hablar(Textos.Di("¡Necesito tu permiso para seguir!", "I need your permission to continue!"), 3600);
                 Salir();
+                Sentir(Animo.Permiso, double.MaxValue);
+                Ayudante a = Pandilla.Buscar(quien.Substring(quien.IndexOf('/') + 1));
+                Hablar(a == null ? Textos.Di("¡Necesito tu permiso para seguir!", "I need your permission to continue!")
+                    : a.Nombre + Textos.Di(" necesita tu permiso para seguir.", " needs your permission to continue."), 3600);
             }
             // Si una sesión se cerró de golpe, no se queda trabajando para siempre.
             foreach (Sesion q in Sesiones)
@@ -219,6 +237,68 @@ namespace CriaturaApp
             if (Animo != a) sigDecision = Math.Min(sigDecision, ahora + 0.3);
             Animo = a;
             animoHasta = segundos == double.MaxValue ? segundos : ahora + segundos;
+        }
+
+        // ------------------------------------------------------------ gestos por gusto
+
+        public void Hacer(Gesto g, int lado)
+        {
+            pose.Gesto = g;
+            pose.GestoT = 0;
+            pose.Lado = lado;
+            gestoDesde = ahora;
+            sigParticula = 0;
+            if (!enElAire) { destinoX = x; destinoSuelo = suelo; } // se queda quieta mientras tanto
+            sigDecision = Math.Max(sigDecision, ahora + Dibujo.Duracion(g) + 0.4);
+        }
+
+        void Jugar(Gesto g, string frase)
+        {
+            ultimaNoticia = ahora;
+            Salir();
+            Hacer(g, 1);
+            if (frase != "") Hablar(frase, 3);
+        }
+
+        void AlAcabar(Gesto g)
+        {
+            if (g != Gesto.Come) return;
+            Hacer(Gesto.Caricia, 1);
+            Hablar(Textos.Di("¡Qué rica! Gracias.", "Yum! Thank you."), 3);
+        }
+
+        // ------------------------------------------------------------ con sus amigos
+
+        bool AlLado(Amigo a, double distancia)
+        {
+            return !enElAire && !agarrada && !oculta && !pose.Camina && Math.Abs(a.X - x) < distancia && Math.Abs(a.Y - y) < 4;
+        }
+
+        // Le entrega su parte del trabajo al amigo que acaba de llegar.
+        public void Encargar(Amigo a) { if (AlLado(a, 220) && Animo != Animo.Permiso) Hacer(Gesto.Encarga, a.X > x ? 1 : -1); }
+
+        public bool Chocar(Amigo a)
+        {
+            if (!AlLado(a, 90) || Animo == Animo.Permiso) return false;
+            Hacer(Gesto.Choca, a.X > x ? 1 : -1);
+            return true;
+        }
+
+        // Los globos salen de uno en uno: deja hablar a un amigo si ella ya tuvo su momento.
+        public bool CedePalabra()
+        {
+            if (Animo == Animo.Permiso) return false;
+            if (ahora < globoHasta && ahora - globoDesde < 1.4) return false;
+            globoHasta = Math.Min(globoHasta, ahora);
+            return true;
+        }
+
+        static string Clave(string sesion, string agente) { return sesion + "/" + agente; }
+
+        public bool EsperaPermiso(Ayudante a)
+        {
+            double desde;
+            return permisos.TryGetValue(Clave(a.Sesion, a.Id), out desde) && ahora - desde > SEGUNDOS_PARA_AVISAR;
         }
 
         // ------------------------------------------------------------ decidir
@@ -246,6 +326,7 @@ namespace CriaturaApp
         void Decidir()
         {
             if (enElAire || agarrada || ahora < sigDecision) return;
+            if (pose.Gesto != Gesto.Ninguno && !panel.IsVisible && Animo != Animo.Permiso) return;
             Rect r;
 
             if (panel.IsVisible)
@@ -260,21 +341,37 @@ namespace CriaturaApp
                 Suelo donde = Superficie(Suelo.Codigo, out r) ? Suelo.Codigo : Suelo.Pantalla;
                 if (donde == Suelo.Pantalla) Superficie(donde, out r);
                 double centro = suelo == donde ? x : Math.Max(r.Left, Math.Min(r.Right, donde == Suelo.Codigo ? r.Left + r.Width * 0.6 : x));
-                Ir(donde, centro + azar.Next(-70, 71), suelo != donde);
+                int paseo = Pandilla.Hay ? 0 : 70; // con amigos al lado no se pasea: los haría correr detrás
+                Ir(donde, centro + azar.Next(-paseo, paseo + 1), suelo != donde);
                 sigDecision = ahora + azar.Next(4, 9);
                 return;
             }
             if (Animo == Animo.Feliz || Animo == Animo.Triste) { sigDecision = ahora + 1; return; }
+
+            if (Pandilla.Hay)
+            {
+                // Espera con ellos: los anima si trabajan y juega si están de visita.
+                ultimaNoticia = ahora;
+                Salir();
+                if (azar.Next(3) == 0) Hacer(Pandilla.Ayudantes.Count > 0 ? Gesto.Anima : Gesto.Pompas, 1);
+                sigDecision = ahora + azar.Next(4, 9);
+                return;
+            }
 
             double quieta = ahora - ultimaNoticia;
             if (oculta) { VidaEscondida(quieta); return; }
             if (quieta > SEGUNDOS_HASTA_ESCONDERSE && ahora > globoHasta) { Esconderse(); return; }
 
             Superficie(suelo, out r);
-            if (azar.Next(3) > 0) Ir(suelo, x + azar.Next(-260, 261), false);
-            else pose.MiraX = azar.Next(-1, 2);
+            int suerte = azar.Next(10);
             sigDecision = ahora + azar.Next(3, 8);
+            if (suerte < 6) Ir(suelo, x + azar.Next(-260, 261), false);
+            else if (suerte < 7) pose.MiraX = azar.Next(-1, 2);
+            else Hacer(OCIO[azar.Next(OCIO.Length)], 1);
         }
+
+        static readonly Gesto[] OCIO = { Gesto.Mariposa, Gesto.Baila, Gesto.Bosteza, Gesto.Pompas, Gesto.Saluda };
+        static readonly Gesto[] OCIO_ASOMADA = { Gesto.Mariposa, Gesto.Bosteza, Gesto.Saluda };
 
         void VidaEscondida(double quieta)
         {
@@ -287,6 +384,7 @@ namespace CriaturaApp
                 destinoX = x;
                 hundidaMeta = ASOMADA;
                 sigDecision = ahora + azar.Next(8, 20);
+                if (azar.Next(3) == 0) Hacer(OCIO_ASOMADA[azar.Next(OCIO_ASOMADA.Length)], 1);
             }
             else if (quieta > SEGUNDOS_HASTA_DORMIR)
             {
@@ -314,7 +412,9 @@ namespace CriaturaApp
         {
             oculta = false;
             hundidaMeta = 0;
-            if (Animo == Animo.Duerme) Sentir(Animo.Normal, double.MaxValue);
+            if (Animo != Animo.Duerme) return;
+            Sentir(Animo.Normal, double.MaxValue);
+            Hacer(Gesto.Bosteza, 1); // recién levantada
         }
 
         // ------------------------------------------------------------ llamar
@@ -340,6 +440,7 @@ namespace CriaturaApp
         {
             globo = texto;
             archivoGlobo = "";
+            globoDesde = ahora;
             globoHasta = ahora + segundos;
         }
 
@@ -416,7 +517,13 @@ namespace CriaturaApp
                 double antes = y;
                 velY += GRAVEDAD * dt;
                 y += velY * dt;
-                x = Math.Max(Area.Left + 40, Math.Min(Area.Right - 40, x + velX * dt));
+                x += velX * dt;
+                if (x < Area.Left + 40 || x > Area.Right - 40)
+                {
+                    x = Math.Max(Area.Left + 40, Math.Min(Area.Right - 40, x));
+                    if (Math.Abs(velX) > 200) mareo = true; // rebotó contra el borde
+                    velX = -velX * REBOTE;
+                }
                 foreach (Suelo candidato in new Suelo[] { Suelo.Panel, Suelo.Codigo, Suelo.Pantalla })
                 {
                     if (!Superficie(candidato, out r) || x < r.Left - 40 || x > r.Right + 40) continue;
@@ -445,12 +552,28 @@ namespace CriaturaApp
             y = altura;
             aplastadaHasta = ahora + 0.14;
             sigDecision = Math.Max(sigDecision, ahora + 0.6);
+            if (mareo)
+            {
+                Hacer(Gesto.Mareada, 1);
+                Hablar(Textos.Di("Uy… todo me da vueltas.", "Whoa… everything is spinning."), 2.6);
+            }
+            else if (lanzada) Hablar(Textos.Di("¡Yupi! ¡Otra vez!", "Wheee! Again!"), 2.5);
+            mareo = lanzada = false;
         }
 
         // ------------------------------------------------------------ gestos
 
         void Gesticular(double dt)
         {
+            pose.GestoT = ahora - gestoDesde;
+            if (pose.Gesto != Gesto.Ninguno)
+            {
+                bool seCorta = enElAire || agarrada || (pose.Gesto != Gesto.Caricia && (pose.Camina || Animo == Animo.Permiso));
+                Gesto g = pose.Gesto;
+                if (seCorta || pose.GestoT > Dibujo.Duracion(g)) pose.Gesto = Gesto.Ninguno;
+                if (!seCorta && pose.Gesto == Gesto.Ninguno) AlAcabar(g);
+            }
+            pose.ConAmigos = Pandilla.Hay;
             pose.Animo = Animo;
             pose.Tiempo = ahora;
             pose.Hundida = hundida;
@@ -472,51 +595,14 @@ namespace CriaturaApp
                 pose.MiraY = Math.Abs(dy) < 60 ? 0 : Math.Sign(dy);
             }
 
-            Chispear();
-            for (int i = particulas.Count - 1; i >= 0; i--)
+            if (ahora > sigParticula)
             {
-                Particula q = particulas[i];
-                q.X += q.VX * dt;
-                q.Y += q.VY * dt;
-                q.Vida -= dt;
-                if (q.Vida <= 0) particulas.RemoveAt(i);
+                double espera;
+                Particula q = Chispas.Soltar(pose, azar, ANCHO / 2, ALTO - ALTURA, CELDA, out espera);
+                sigParticula = ahora + espera;
+                if (q != null) particulas.Add(q);
             }
-        }
-
-        // Símbolos de código al escribir, zetas al dormir, confeti al terminar.
-        void Chispear()
-        {
-            if (ahora < sigParticula || hundida > 0.5) return;
-            double cx = ANCHO / 2, cabeza = ALTO - ALTURA;
-            Particula q = new Particula { X = cx + azar.Next(-34, 28), Y = cabeza + 22, Vida = 1.1, Total = 1.1 };
-            if (Animo == Animo.Escribe)
-            {
-                q.Letra = SIMBOLOS[azar.Next(SIMBOLOS.Length)];
-                q.Color = azar.Next(2) == 0 ? Colores.Ambar : Colores.Crema;
-                q.VX = azar.Next(-14, 15);
-                q.VY = -46;
-                sigParticula = ahora + 0.22;
-            }
-            else if (Animo == Animo.Duerme)
-            {
-                q.Letra = "z";
-                q.Color = Colores.Crema;
-                q.X = cx + 26;
-                q.VX = 8;
-                q.VY = -16;
-                q.Vida = q.Total = 2;
-                sigParticula = ahora + 1.6;
-            }
-            else if (Animo == Animo.Feliz)
-            {
-                Brush[] tonos = { Colores.Ambar, Colores.Verde, Colores.Azul, Colores.PielLuz };
-                q.Color = tonos[azar.Next(tonos.Length)];
-                q.VX = azar.Next(-60, 61);
-                q.VY = -azar.Next(30, 90);
-                sigParticula = ahora + 0.07;
-            }
-            else return;
-            particulas.Add(q);
+            Chispas.Mover(particulas, dt);
         }
 
         void Pintar(DrawingContext dc)
@@ -527,6 +613,7 @@ namespace CriaturaApp
 
             zonaGlobo = Rect.Empty;
             if (ahora > globoHasta || globo == "" || panel == null || panel.IsVisible) return;
+            if (Pandilla.Hablando && Animo != Animo.Permiso) return;
             // El globo se corre hacia dentro si la criatura está junto al borde de la pantalla.
             double izq = Math.Max(4, Area.Left + 6 - (x - ANCHO / 2));
             double der = Math.Min(ANCHO - 4, Area.Right - 6 - (x - ANCHO / 2));
@@ -554,6 +641,8 @@ namespace CriaturaApp
                 globoHasta = 0;
                 return;
             }
+            Particula pompa = particulas.FirstOrDefault(q => q.Forma == Dibujo.BURBUJA && new Rect(q.X - 4, q.Y - 4, 23, 23).Contains(p));
+            if (pompa != null) { Explotar(pompa); return; }
             Point raton = Ventanas.Raton();
             agarre = new Point(raton.X - x, raton.Y - y);
             agarrada = true;
@@ -561,16 +650,33 @@ namespace CriaturaApp
             CaptureMouse();
         }
 
+        void Explotar(Particula pompa)
+        {
+            particulas.Remove(pompa);
+            for (int i = 0; i < 6; i++)
+                particulas.Add(new Particula { X = pompa.X + 5, Y = pompa.Y + 5, VX = azar.Next(-70, 71), VY = azar.Next(-70, 71), Vida = 0.4, Total = 0.4, Color = Colores.Pompa });
+        }
+
+        void Acariciar(double donde)
+        {
+            if (oculta || enElAire || !caricias.Mover(donde, ahora)) return;
+            ultimaNoticia = ahora;
+            if (pose.Gesto == Gesto.Caricia) { gestoDesde = ahora; return; }
+            Hacer(Gesto.Caricia, 1);
+            if (ahora > globoHasta) Hablar("Prrr…", 1.6);
+        }
+
         void Arrastrar(object s, MouseEventArgs e)
         {
             Cursor = Cursors.Hand;
-            if (!agarrada) return;
+            if (!agarrada) { Acariciar(e.GetPosition(this).X); return; }
             Point raton = Ventanas.Raton();
             double nx = raton.X - agarre.X, ny = raton.Y - agarre.Y;
             if (!movida && Math.Abs(nx - x) + Math.Abs(ny - y) < 5) return;
             movida = true;
             Salir();
             hundida = 0;
+            if (sacudidas.Mover(raton.X, ahora)) mareo = true;
             velX = (nx - x) * 12;
             x = nx;
             y = ny;
@@ -583,29 +689,63 @@ namespace CriaturaApp
             ReleaseMouseCapture();
             pose.EnElAire = false;
             ultimaNoticia = ahora;
-            if (movida) Caer(Math.Max(-900, Math.Min(900, velX)));
+            if (movida)
+            {
+                lanzada = Math.Abs(velX) > 350;
+                Caer(Math.Max(-900, Math.Min(900, velX)));
+            }
             else Alternar();
+        }
+
+        ContextMenu CrearMenu(UIElement origen, out Action<string, bool, Action> opcion)
+        {
+            ContextMenu menu = new ContextMenu { Style = (Style)panel.FindResource("Menu"), PlacementTarget = origen };
+            opcion = delegate(string texto, bool marcada, Action accion)
+            {
+                MenuItem m = new MenuItem { Header = texto, Style = (Style)panel.FindResource("OpcionMenu"), IsChecked = marcada };
+                m.Click += delegate { accion(); };
+                menu.Items.Add(m);
+            };
+            return menu;
+        }
+
+        void AbrirJuegos(UIElement origen)
+        {
+            Action<string, bool, Action> opcion;
+            ContextMenu menu = CrearMenu(origen, out opcion);
+            opcion(Textos.Di("Darle una galleta", "Give it a cookie"), false, delegate { Jugar(Gesto.Come, ""); });
+            opcion(Textos.Di("Hacer pompas de jabón", "Blow bubbles"), false, delegate { Jugar(Gesto.Pompas, Textos.Di("¡Explótalas con un clic!", "Pop them with a click!")); });
+            opcion(Textos.Di("Que baile", "Dance"), false, delegate { Jugar(Gesto.Baila, ""); Pandilla.Fiesta(); });
+            opcion(Textos.Di("Que vengan sus amigos", "Invite its friends"), false, delegate { Jugar(Gesto.Saluda, Textos.Di("¡Vengan, amigos!", "Come over, friends!")); Pandilla.Visitar(); });
+            menu.IsOpen = true;
+        }
+
+        public void CambiarReparto()
+        {
+            bool reparte = !Datos.Opcion("repartir", false);
+            Datos.Guardar("repartir", reparte);
+            if (reparte) { Jugar(Gesto.Saluda, Textos.Di("¡Mis amigos me ayudarán con tus pedidos!", "My friends will help with your requests!")); Pandilla.Visitar(); }
+            else Hablar(Textos.Di("Vale, trabajo sola.", "OK, I'll work alone."), 3);
+            if (panel.IsVisible) panel.Refrescar();
         }
 
         public void AbrirMenu(UIElement origen)
         {
-            ContextMenu menu = new ContextMenu { Style = (Style)panel.FindResource("Menu"), PlacementTarget = origen };
-            Action<string, bool?, Action> opcion = delegate(string texto, bool? marcada, Action accion)
-            {
-                MenuItem m = new MenuItem { Header = texto, Style = (Style)panel.FindResource("OpcionMenu"), IsChecked = marcada == true };
-                m.Click += delegate { accion(); };
-                menu.Items.Add(m);
-            };
-            opcion(Textos.Di("Contarle una idea", "Tell it an idea"), null, Llamar);
-            opcion(Textos.Di("Que se esconda", "Go hide"), null, delegate { panel.Ocultar(); globoHasta = 0; Esconderse(); });
+            Action<string, bool, Action> opcion;
+            ContextMenu menu = CrearMenu(origen, out opcion);
+            opcion(Textos.Di("Contarle una idea", "Tell it an idea"), false, Llamar);
+            // El segundo menú se abre cuando este termina de cerrarse.
+            opcion(Textos.Di("Jugar con ella…", "Play…"), false, delegate { Dispatcher.BeginInvoke(new Action(delegate { AbrirJuegos(origen); })); });
+            opcion(Textos.Di("Repartir el trabajo con sus amigos", "Share the work with its friends"), Datos.Opcion("repartir", false), CambiarReparto);
+            opcion(Textos.Di("Que se esconda", "Go hide"), false, delegate { panel.Ocultar(); globoHasta = 0; Esconderse(); });
             if (!Datos.ExtensionInstalada())
-                opcion(Textos.Di("Conectar con VS Code", "Connect to VS Code"), null, ConectarCode);
+                opcion(Textos.Di("Conectar con VS Code", "Connect to VS Code"), false, ConectarCode);
             bool abre = Datos.Opcion("abrirVSCode", false), sola = Datos.Opcion("abrirSola", true);
             opcion(Textos.Di("Abrir VS Code cuando Claude escriba", "Open VS Code when Claude writes"), abre,
                 delegate { Datos.Guardar("abrirVSCode", !abre); });
             opcion(Textos.Di("Aparecer al abrir Claude", "Appear when Claude opens"), sola,
                 delegate { Datos.Guardar("abrirSola", !sola); });
-            opcion(Textos.Di("Cerrar la criatura", "Close the creature"), null, Cerrar);
+            opcion(Textos.Di("Cerrar la criatura", "Close the creature"), false, Cerrar);
             menu.IsOpen = true;
         }
 
@@ -645,31 +785,75 @@ namespace CriaturaApp
         void Recordar(Evento e)
         {
             if (e.Sesion == "") return;
+            Ayudante quien = Pandilla.Buscar(e.Agente);
+            Pandilla.Atender(e);
+            if (e.Quien == "" && e.Agente != "")
+            {
+                quien = quien ?? Pandilla.Buscar(e.Agente);
+                if (quien != null) e.Quien = quien.Nombre;
+            }
+
             Sesion q = Sesiones.FirstOrDefault(k => k.Id == e.Sesion);
             if (e.Tipo == "fin") { if (q != null) Sesiones.Remove(q); return; }
             if (q == null) { q = new Sesion { Id = e.Sesion }; Sesiones.Add(q); }
             if (e.Proyecto != "" && (q.Proyecto == "" || e.Tipo == "sesion")) q.Proyecto = e.Proyecto;
             q.Ultimo = e.Hora;
-            q.Estado = e.Tipo == "permiso" ? EstadoSesion.PidePermiso
-                : e.Tipo == "termina" || e.Tipo == "interrumpe" || e.Tipo == "error" || e.Tipo == "sesion" ? EstadoSesion.EnPausa
-                : EstadoSesion.Trabaja;
+            Situar(q, e);
 
-            if (e.Tipo == "hizo" || e.Tipo == "fallo" || e.Tipo == "termina" || e.Tipo == "idea")
+            bool acabo = e.Tipo == "vuelve" ? e.Quien != "" : e.Tipo == "termina" && Pandilla.TrabajandoEn(e.Sesion) == 0;
+            if (e.Tipo == "hizo" || e.Tipo == "fallo" || e.Tipo == "idea" || acabo)
             {
                 Actividad.Insert(0, e);
                 if (Actividad.Count > 40) Actividad.RemoveAt(40);
             }
         }
 
+        // Lo que hace un ayudante no cambia el estado de la conversación, salvo si pide permiso.
+        static void Situar(Sesion q, Evento e)
+        {
+            bool enPausa = e.Tipo == "termina" || e.Tipo == "interrumpe" || e.Tipo == "error" || e.Tipo == "sesion";
+            EstadoSesion nuevo = enPausa ? EstadoSesion.EnPausa : EstadoSesion.Trabaja;
+            bool pedia = q.Estado == EstadoSesion.PidePermiso;
+            if (e.Tipo == "permiso")
+            {
+                if (!pedia) q.EstadoPrevio = q.Estado;
+                q.Estado = EstadoSesion.PidePermiso;
+                q.PermisoDe = e.Agente;
+            }
+            else if (e.Agente != "") { if (pedia && q.PermisoDe == e.Agente) q.Estado = q.EstadoPrevio; }
+            else if (pedia && q.PermisoDe != "" && e.Tipo != "interrumpe") q.EstadoPrevio = nuevo;
+            else q.Estado = nuevo;
+        }
+
+        void ResolverPermiso(Evento e)
+        {
+            if (e.Tipo == "permiso")
+            {
+                permisos[Clave(e.Sesion, e.Agente)] = ahora;
+                return;
+            }
+            permisos.Remove(Clave(e.Sesion, e.Agente));
+            if (e.Tipo == "interrumpe" || e.Tipo == "fin")
+                foreach (string k in permisos.Keys.Where(k => k.StartsWith(e.Sesion + "/", StringComparison.Ordinal)).ToList()) permisos.Remove(k);
+            if (permisos.Count > 0 || Animo != Animo.Permiso) return;
+            globoHasta = 0;
+            Sentir(Sesiones.Any(q => q.Estado == EstadoSesion.Trabaja) ? Animo.Piensa : Animo.Normal, double.MaxValue);
+        }
+
         void Reaccionar(Evento e)
         {
             ultimaNoticia = ahora;
-            if (e.Tipo != "permiso")
-            {
-                if (Animo == Animo.Permiso) globoHasta = 0;
-                permisoDesde = -1;
-            }
+            ResolverPermiso(e);
             if (e.Proyecto != "") proyectoGlobo = ProyectoDe(e);
+            if (e.Agente != "")
+            {
+                // De mostrar lo que hace un ayudante se encarga su amigo.
+                if (e.Tipo == "hizo" && e.Categoria == "escribe") AbrirProyecto(e);
+                if (panel.IsVisible) panel.Refrescar();
+                return;
+            }
+            // Mientras un amigo espera permiso, ese aviso no se tapa con cada paso de los demás.
+            if (Animo == Animo.Permiso && (e.Tipo == "usa" || e.Tipo == "hizo" || e.Tipo == "fallo")) return;
 
             switch (e.Tipo)
             {
@@ -685,6 +869,7 @@ namespace CriaturaApp
                     Hablar(Textos.Di("Alguien cambió mis archivos. Si no fuiste tú, reinstálame.", "Someone changed my files. If it wasn't you, reinstall me."), 12);
                     break;
                 case "piensa":
+                    if (Pandilla.TrabajandoEn(e.Sesion) == 0) Pandilla.Ayudaron(e.Sesion); // pedido nuevo, cuenta nueva
                     Sentir(Animo.Piensa, double.MaxValue);
                     Hablar(Textos.Di("Déjame pensar…", "Let me think…"), 3);
                     break;
@@ -700,15 +885,11 @@ namespace CriaturaApp
                     Sentir(Animo.Triste, 2.5);
                     Hablar(Textos.Di("Eso no salió. Lo reviso.", "That didn't work. Checking."), 3);
                     break;
-                case "permiso": permisoDesde = ahora; break;
                 case "idea":
                     Sentir(Animo.Piensa, double.MaxValue);
                     Hablar(Textos.Di("¡Idea recibida! Me pongo con ella.", "Got your idea! On it."), 5);
                     break;
-                case "termina":
-                    Sentir(Animo.Feliz, 4);
-                    Hablar(Textos.Di("¡Listo! Ya terminé.", "Done!"), 5);
-                    break;
+                case "termina": Terminar(e); break;
                 case "interrumpe":
                     Sentir(Animo.Normal, double.MaxValue);
                     Hablar(Textos.Di("Vale, me detengo.", "OK, stopping."), 3);
@@ -721,13 +902,31 @@ namespace CriaturaApp
             if (panel.IsVisible) panel.Refrescar();
         }
 
+        void Terminar(Evento e)
+        {
+            if (Pandilla.TrabajandoEn(e.Sesion) > 0)
+            {
+                // Claude hace una pausa, pero sus ayudantes siguen: todavía no está listo.
+                Sentir(Animo.Normal, double.MaxValue);
+                Hacer(Gesto.Anima, 1);
+                Hablar(Textos.Di("Mis amigos siguen con lo suyo. Los espero.", "My friends are still at it. I'll wait."), 5);
+                return;
+            }
+            bool entreTodos = Pandilla.Ayudaron(e.Sesion);
+            Sentir(Animo.Feliz, entreTodos ? 5 : 4);
+            Hablar(entreTodos ? Textos.Di("¡Listo! Lo hicimos entre todos.", "Done! We did it together.") : Textos.Di("¡Listo! Ya terminé.", "Done!"), 5);
+            if (!entreTodos) return;
+            Hacer(Gesto.Baila, 1);
+            Pandilla.Fiesta();
+        }
+
         string ProyectoDe(Evento e)
         {
             Sesion q = Sesiones.FirstOrDefault(k => k.Id == e.Sesion);
             return q == null ? e.Proyecto : q.Proyecto;
         }
 
-        static Animo AnimoDe(string categoria)
+        public static Animo AnimoDe(string categoria)
         {
             switch (categoria)
             {
@@ -750,7 +949,7 @@ namespace CriaturaApp
                 case "busca": return Textos.Di("Buscando en el proyecto", "Searching the project");
                 case "ejecuta": return e.Detalle == "" ? Textos.Di("Ejecutando un comando", "Running a command") : e.Detalle;
                 case "web": return Textos.Di("Consultando la web", "Checking the web");
-                case "agente": return e.Detalle == "" ? Textos.Di("Pidiendo ayuda a otro agente", "Asking another agent") : e.Detalle;
+                case "agente": return e.Detalle == "" ? Textos.Di("Le pido ayuda a un amigo", "Asking a friend for help") : Textos.Di("Para un amigo: ", "For a friend: ") + e.Detalle;
                 default: return Textos.Di("Usando una herramienta", "Using a tool");
             }
         }
@@ -766,6 +965,11 @@ namespace CriaturaApp
         void MostrarCodigo(Evento e)
         {
             Contar(e);
+            AbrirProyecto(e);
+        }
+
+        void AbrirProyecto(Evento e)
+        {
             string proyecto = ProyectoDe(e);
             if (!Datos.Opcion("abrirVSCode", false) || proyecto == "" || Datos.AbiertoEnCode(e.Archivo)) return;
             // Una vez por proyecto: si la persona cierra VS Code, no se le vuelve a abrir.
