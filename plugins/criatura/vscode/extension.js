@@ -20,6 +20,10 @@ const BRILLO_MS = 4_000;
 const DESVANECER_MS = 500;
 const RESPETO_MS = 4_000;
 const NIVELES = [0.18, 0.11, 0.05];
+const SIN_NOTICIAS_MS = 600_000;
+const DUDA_MS = 20_000;
+const AVISO_TARDE_MS = 3_000;
+const MAX_AYUDANTES = 60;
 
 const espanol = vscode.env.language.startsWith('es');
 const di = (es, en) => (espanol ? es : en);
@@ -27,36 +31,108 @@ const dormir = (ms) => new Promise((listo) => { setTimeout(listo, ms); });
 
 // ---------------------------------------------------------------- la mini criatura
 
-const FILAS = [
-  '....a....',
-  'p...s...p',
-  'pplllllpp',
-  'pppppppps',
-  'ppopppops',
-  'ppopppops',
-  'ppppppppp',
-];
-const TONOS = { a: '#FFC857', p: '#E07A52', l: '#F0966F', s: '#B85A38', o: '#2A1512' };
+const CUERPO = ['pplllllpp', 'pppppppps', 'ppopppops', 'ppopppops', 'ppppppppp'];
 const PATAS = ['.s.s.s.s.', 's...s...s'];
+const TONOS = { a: '#FFC857', o: '#2A1512', r: '#FF9EB5', g: '#7A869E', x: '#FF5D5D' };
 
-function dibujar(patas) {
-  const cuadros = [...FILAS, patas].flatMap((fila, y) => [...fila].map((letra, x) => (
-    TONOS[letra] ? `<rect x="${x * 2}" y="${y * 2}" width="2" height="2" fill="${TONOS[letra]}"/>` : ''
+// Los mismos colores y nombres que en el escritorio (app/Dibujo.cs y app/Amigos.cs).
+const ESPECIES = {
+  criatura: { p: '#E07A52', l: '#F0966F', s: '#B85A38', filas: ['....a....', 'p...s...p', ...CUERPO] },
+  lupa: { p: '#7FB2E5', l: '#A8D0F5', s: '#5583B5', filas: ['..p...p..', '..r...r..', ...CUERPO], nombres: ['Lupa', 'Lupi'] },
+  tecla: {
+    p: '#A98BE0', l: '#C6AEF2', s: '#7A5DB5', nombres: ['Tecla', 'Tecli'],
+    filas: ['...l.l...', '.ggggggg.', 'gplllllpg', 'apppppppa', 'apopppopa', 'ppopppops', 'ppppppppp'],
+  },
+  chispa: { p: '#7CC98F', l: '#A6E3B4', s: '#4F9763', filas: ['..ll.ll..', '....s....', ...CUERPO], nombres: ['Chispa', 'Chispi'] },
+};
+const AMIGOS = ['lupa', 'tecla', 'chispa'];
+const JEFA = { especie: 'criatura', lazo: false, nombre: 'Claude' };
+
+function dibujar({ especie, lazo }, patas) {
+  const { filas, ...piel } = ESPECIES[especie];
+  const tonos = { ...TONOS, ...piel };
+  const figura = [...filas, patas];
+  if (lazo) figura[2] = `${figura[2].slice(0, 6)}xrx`;
+  const cuadros = figura.flatMap((fila, y) => [...fila].map((letra, x) => (
+    tonos[letra] ? `<rect x="${x * 2}" y="${y * 2}" width="2" height="2" fill="${tonos[letra]}"/>` : ''
   ))).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="16" shape-rendering="crispEdges">${cuadros}</svg>`;
   return vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
 }
 
-const crearMini = (patas) => vscode.window.createTextEditorDecorationType({
-  after: { contentIconPath: dibujar(patas), width: '18px', height: '16px', margin: '0 0 0 14px' },
+const crearMini = (quien, patas) => vscode.window.createTextEditorDecorationType({
+  after: { contentIconPath: dibujar(quien, patas), width: '18px', height: '16px', margin: '0 0 0 14px' },
 });
 
-const crearBrillo = (opacidad) => vscode.window.createTextEditorDecorationType({
-  isWholeLine: true,
-  backgroundColor: `rgba(224, 122, 82, ${opacidad})`,
-  overviewRulerColor: 'rgba(224, 122, 82, 0.8)',
-  overviewRulerLane: vscode.OverviewRulerLane.Center,
-});
+function crearBrillo({ especie }, opacidad) {
+  const rgb = ESPECIES[especie].p.match(/[0-9A-F]{2}/g).map((par) => parseInt(par, 16)).join(', ');
+  return vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: `rgba(${rgb}, ${opacidad})`,
+    overviewRulerColor: `rgba(${rgb}, 0.8)`,
+    overviewRulerLane: vscode.OverviewRulerLane.Center,
+  });
+}
+
+// ---------------------------------------------------------------- quién escribe
+
+// Reparte los amigos igual que el escritorio, para que cada uno se llame igual en los dos sitios.
+class Pandilla {
+  constructor() {
+    this.ayudantes = new Map();
+  }
+
+  static especieDe(tipo) {
+    if (/lupa|explor|plan|search|research|review|guide|fetch/i.test(tipo)) return 'lupa';
+    if (/chispa|test|verif|build|run|check/i.test(tipo)) return 'chispa';
+    return 'tecla';
+  }
+
+  static ocupado(a, ahora) {
+    return !a.fuera && ahora - a.ultimo < SIN_NOTICIAS_MS && !(a.duda && ahora - a.duda > DUDA_MS);
+  }
+
+  atender({ e: tipo, s: sesion, a: id, t = Date.now(), g = '', c, de, fin }) {
+    const acabado = tipo === 'vuelve' ? id : fin && de;
+    if (this.ayudantes.has(acabado)) this.ayudantes.get(acabado).fuera = t;
+    if (typeof id !== 'string') {
+      if (tipo !== 'fin' && tipo !== 'interrumpe') return;
+      [...this.ayudantes.values()].filter((a) => a.sesion === sesion && !a.fuera).forEach((a) => {
+        if (tipo === 'fin') a.fuera = t;
+        else a.duda = t;
+      });
+      return;
+    }
+    if (tipo === 'vuelve') return;
+
+    const conocido = this.ayudantes.get(id);
+    if (conocido && Pandilla.ocupado(conocido, t)) {
+      conocido.ultimo = t;
+      conocido.duda = 0;
+    } else if (!conocido || tipo === 'llega' || t - conocido.fuera > AVISO_TARDE_MS) {
+      this.vestir(id, sesion, c === 'agente' ? '' : String(g), t); // en un encargo, g es a quién se lo pide
+    }
+  }
+
+  vestir(id, sesion, tipo, t) {
+    this.ayudantes.delete(id);
+    const presentes = [...this.ayudantes].filter(([, a]) => Pandilla.ocupado(a, t));
+    if (this.ayudantes.size > MAX_AYUDANTES) this.ayudantes = new Map(presentes);
+    const suya = Pandilla.especieDe(tipo);
+    const libres = [false, true].flatMap((lazo) => AMIGOS.map((especie) => ({ especie, lazo })))
+      .filter((o) => !presentes.some(([, a]) => !a.sinSitio && a.especie === o.especie && a.lazo === o.lazo));
+    const elegido = libres.find((o) => o.especie === suya && (tipo.startsWith('criatura:') || !o.lazo)) ?? libres[0];
+    this.ayudantes.set(id, {
+      ...(elegido ?? { especie: suya, lazo: false }),
+      nombre: elegido ? ESPECIES[elegido.especie].nombres[Number(elegido.lazo)] : di('Otro amigo', 'Another friend'),
+      sinSitio: !elegido, sesion, ultimo: t, fuera: 0, duda: 0,
+    });
+  }
+
+  quien(id) {
+    return this.ayudantes.get(id) ?? JEFA;
+  }
+}
 
 // ---------------------------------------------------------------- lectura de eventos
 
@@ -101,12 +177,26 @@ class Lector {
 
 class Seguidor {
   constructor() {
-    this.minis = PATAS.map(crearMini);
-    this.brillos = NIVELES.map(crearBrillo);
+    this.trajes = new Map();
     this.siguiente = null;
     this.ocupado = false;
     this.ultimaTecla = 0;
-    this.turno = 0;
+    this.turnos = new WeakMap(); // uno por editor: cada archivo se apaga por su cuenta
+  }
+
+  traje(quien) {
+    const clave = `${quien.especie}${quien.lazo ? '+lazo' : ''}`;
+    if (!this.trajes.has(clave)) {
+      this.trajes.set(clave, {
+        minis: PATAS.map((patas) => crearMini(quien, patas)),
+        brillos: NIVELES.map((opacidad) => crearBrillo(quien, opacidad)),
+      });
+    }
+    return this.trajes.get(clave);
+  }
+
+  limpiar(editor) {
+    for (const { minis, brillos } of this.trajes.values()) [...minis, ...brillos].forEach((d) => editor.setDecorations(d, []));
   }
 
   esMio(archivo) {
@@ -147,7 +237,7 @@ class Seguidor {
     }
   }
 
-  async mostrar({ f: archivo, l = 1, n = 1 }) {
+  async mostrar({ f: archivo, l = 1, n = 1, quien }) {
     const uri = vscode.Uri.file(archivo);
     const visible = vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath.toLowerCase() === uri.fsPath.toLowerCase());
     // Si la persona está escribiendo en otro archivo, no se le cambia de sitio.
@@ -163,50 +253,50 @@ class Seguidor {
     } catch {
       return; // binario, borrado o demasiado grande para el editor
     }
-    await this.recorrer(editor, l - 1, n);
+    await this.recorrer(editor, l - 1, n, this.traje(quien));
   }
 
-  async recorrer(editor, desde, cuantas) {
-    this.turno += 1;
-    const { turno } = this;
+  async recorrer(editor, desde, cuantas, traje) {
+    const turno = {};
+    this.turnos.set(editor, turno);
     const ultima = editor.document.lineCount - 1;
     const inicio = Math.min(Math.max(0, desde), ultima);
     const fin = Math.min(inicio + Math.max(1, cuantas) - 1, ultima);
     const salto = Math.ceil((fin - inicio + 1) / PASOS_MAXIMOS);
-    this.brillos.forEach((b) => editor.setDecorations(b, []));
+    this.limpiar(editor);
 
     let cuadro = 0;
     for (let linea = inicio; ; linea = Math.min(fin, linea + salto)) {
-      this.ponerMini(editor, linea, cuadro);
-      editor.setDecorations(this.brillos[0], [new vscode.Range(inicio, 0, linea, 0)]);
+      Seguidor.ponerMini(editor, linea, cuadro, traje);
+      editor.setDecorations(traje.brillos[0], [new vscode.Range(inicio, 0, linea, 0)]);
       editor.revealRange(new vscode.Range(linea, 0, linea, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
       cuadro += 1;
       if (linea >= fin) break;
       await dormir(PASO_MS);
     }
-    this.apagar(editor, inicio, fin, turno);
+    this.apagar(editor, inicio, fin, turno, traje);
   }
 
-  ponerMini(editor, linea, cuadro) {
+  static ponerMini(editor, linea, cuadro, { minis }) {
     const final = editor.document.lineAt(linea).range.end;
     const cual = Math.floor(cuadro / 2) % 2;
-    editor.setDecorations(this.minis[cual], [new vscode.Range(final, final)]);
-    editor.setDecorations(this.minis[1 - cual], []);
+    editor.setDecorations(minis[cual], [new vscode.Range(final, final)]);
+    editor.setDecorations(minis[1 - cual], []);
   }
 
-  async apagar(editor, inicio, fin, turno) {
+  async apagar(editor, inicio, fin, turno, { brillos }) {
     await dormir(BRILLO_MS);
-    for (let nivel = 1; nivel <= this.brillos.length; nivel += 1) {
-      if (turno !== this.turno) break;
-      editor.setDecorations(this.brillos[nivel - 1], []);
-      if (this.brillos[nivel]) editor.setDecorations(this.brillos[nivel], [new vscode.Range(inicio, 0, fin, 0)]);
+    for (let nivel = 1; nivel <= brillos.length; nivel += 1) {
+      if (this.turnos.get(editor) !== turno) return;
+      editor.setDecorations(brillos[nivel - 1], []);
+      if (brillos[nivel]) editor.setDecorations(brillos[nivel], [new vscode.Range(inicio, 0, fin, 0)]);
       await dormir(DESVANECER_MS);
     }
-    if (turno === this.turno) this.minis.forEach((m) => editor.setDecorations(m, []));
+    if (this.turnos.get(editor) === turno) this.limpiar(editor);
   }
 
   dispose() {
-    [...this.minis, ...this.brillos].forEach((d) => d.dispose());
+    for (const { minis, brillos } of this.trajes.values()) [...minis, ...brillos].forEach((d) => d.dispose());
   }
 }
 
@@ -236,10 +326,12 @@ const ajustes = () => vscode.workspace.getConfiguration('criatura');
 function activate(contexto) {
   const lector = new Lector();
   const seguidor = new Seguidor();
+  const pandilla = new Pandilla();
   const barra = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   barra.command = 'criatura.llamar';
   barra.tooltip = di('Llamar a la criatura', 'Call the creature');
-  const reposo = () => { barra.text = '$(squirrel) Criatura'; };
+  let ultimo = null; // de quién habla la barra
+  const reposo = () => { barra.text = '$(squirrel) Criatura'; ultimo = null; };
   reposo();
   barra.show();
 
@@ -253,13 +345,17 @@ function activate(contexto) {
   presentarse();
 
   const atender = (evento) => {
+    pandilla.atender(evento);
     if (evento.e === 'termina' || evento.e === 'interrumpe' || evento.e === 'fin') reposo();
+    if (evento.e === 'vuelve' && evento.a === ultimo) reposo();
     if (evento.c !== 'escribe' || !evento.f || !seguidor.esMio(evento.f)) return;
     const nombre = path.basename(evento.f);
-    if (evento.e === 'usa') barra.text = `$(sync~spin) ${di('Claude escribe', 'Claude is writing')} ${nombre}`;
+    const quien = pandilla.quien(evento.a);
+    if (evento.e === 'usa' || evento.e === 'hizo') ultimo = evento.a ?? null;
+    if (evento.e === 'usa') barra.text = `$(sync~spin) ${quien.nombre} ${di('escribe', 'is writing')} ${nombre}`;
     if (evento.e === 'hizo') {
-      barra.text = `$(squirrel) ${nombre}:${evento.l ?? 1}`;
-      if (ajustes().get('seguir', true)) seguidor.encolar(evento);
+      barra.text = `$(squirrel) ${quien === JEFA ? '' : `${quien.nombre}: `}${nombre}:${evento.l ?? 1}`;
+      if (ajustes().get('seguir', true)) seguidor.encolar({ ...evento, quien });
     }
   };
 

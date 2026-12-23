@@ -1,7 +1,7 @@
 {
   "archivos": {
     "hooks/hooks.json": "2f3422314235f087fbf805cbf2f48497dfd25e4a0550bd55a001c29fed4366fc",
-    ".claude-plugin/plugin.json": "ad31686041d4d992b2153b27e5397dbf96a7e5dec79a1660ec77dbd100789ecd",
+    ".claude-plugin/plugin.json": "188de50a6554760a1f2702b93e203d8538efeafa07a7e02b377dde3b89da32f4",
     "agents/lupa.md": "1da55a0eefc435fe20ec6ad5601b6df27ff713e685812254a5132c4f9327fc38",
     "agents/tecla.md": "cfb3427190ac817d43d27d66f7490bd298031c4df1643e90bd9d1380bbbbedeb",
     "agents/chispa.md": "827ab5014d2b58894443878202255a9fddf745bd759bd29ed1bdcc4a2c86f5c9",
@@ -16,7 +16,7 @@
     "app/Ventanas.cs": "a1e4b2d89989c04d8a374e1419fd18fba22b0ea92eaa8bb80c66b552c64d5422",
     "app/Panel.cs": "754ede3e3e70ae7c8179011ec500cd0010eb78bb58cebf7ef18fadbd3fb594ec",
     "app/Panel.xaml": "26797fbed99b22d8d8dbc3897d091c775efb9fba8b6ef0a5ebb1a5fdd3f5b735",
-    "vscode/extension.js": "52b27dad3b690a6462904f0ab391cac7bed7d80aa1d672bd13c23c38ede73aea",
-    "vscode/package.json": "22a48457f487bddb1a817425b681378a73409f65e9606446575fc9787f2e469a"
+    "vscode/extension.js": "c7be61a78a1811232a4bdee92aba572605cd4dc951a86a192013d2c8f7f2a433",
+    "vscode/package.json": "b9d78ff7e5bf158d4a2c1f04fa9c83528fbd8a7f49a4b449531d2831de38926d"
   }
 }

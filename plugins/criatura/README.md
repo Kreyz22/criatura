@@ -8,7 +8,7 @@ Una criatura de píxeles que vive en tu escritorio mientras usas Claude Code. Ca
 
 - **Se nota qué pasa sin mirar el chat.** Su antena es azul si Claude piensa, ámbar si trabaja, roja si necesita tu permiso y verde cuando termina.
 - **Le cuentas ideas.** Haz clic en la pestaña del borde derecho, en la criatura o pulsa `Ctrl + Alt + C`. Si Claude está trabajando, recibe la idea a mitad de tarea. Si está en pausa, la idea lo pone a trabajar.
-- **Ves el código aparecer en VS Code.** Se abre el archivo que Claude acaba de modificar y una mini criatura recorre las líneas nuevas.
+- **Ves el código aparecer en VS Code.** Se abre el archivo que Claude acaba de modificar y una mini criatura recorre las líneas nuevas. Si las escribió uno de sus amigos, aparece él.
 - **Sus amigos ayudan.** Si lo activas, los pedidos grandes se reparten entre varios ayudantes de Claude que trabajan a la vez. Cada uno aparece en pantalla con su tarea.
 - **Se puede jugar con ella.** Acaríciala, lánzala, dale una galleta o explota sus pompas de jabón.
 - **No estorba.** Se aparta con juegos y vídeos a pantalla completa, y no te cambia de archivo mientras escribes.
@@ -22,7 +22,7 @@ En Claude Code 2.1.275 o posterior:
 ```
 
 1. Abre una conversación nueva de Claude Code: la criatura aparece sola.
-2. Para conectarla con VS Code, escribe `/criatura:vscode` y recarga la ventana de VS Code.
+2. Para conectarla con VS Code, escribe `/criatura:vscode` y recarga la ventana de VS Code. Repítelo cada vez que actualices el plugin, porque la extensión no se actualiza sola.
 
 | Orden | Qué hace |
 | - | - |
@@ -61,6 +61,7 @@ En los ratos tranquilos también bosteza, saluda, baila o mira pasar una maripos
 
 ## Requisitos
 
+- Claude Code, que necesita un plan de pago de Claude (Pro, Max, Ultra, Team o Enterprise), una cuenta de Claude Console o un proveedor de nube compatible. El plan gratuito de Claude no lo incluye. Criatura es gratis.
 - Windows 10 u 11 para la criatura del escritorio. En macOS y Linux funcionan la extensión de VS Code y las ideas guardadas, pero no la criatura flotante.
 - Node.js 22.2 o posterior en el `PATH`.
 
@@ -94,11 +95,11 @@ A pixel creature that lives on your desktop while you use Claude Code. It wander
 - **Tell it ideas.** Click the tab on the right edge, click the creature, or press `Ctrl + Alt + C`. Claude gets the idea mid-task, or wakes up to work on it when idle.
 - **Its friends help.** Turn on **Share the work with my friends** in the panel (off by default) and Claude splits big requests into independent parts for several subagents working at once. Lupa searches and reads, Tecla writes code, Chispa runs tests. Each one shows up on screen with its task. It is faster on big requests, but every helper uses your plan. They get no extra permissions.
 - **Play with it.** Pet it by moving the mouse back and forth, throw it, or right-click and choose "Play…" for a cookie, bubbles to pop, a dance or a visit from its friends.
-- **Watch the code appear in VS Code.** Run `/criatura:vscode` once. Files Claude edits open by themselves and a mini creature walks the new lines.
+- **Watch the code appear in VS Code.** Run `/criatura:vscode` once. Files Claude edits open by themselves and a mini creature, or the friend who wrote them, walks the new lines. Run it again after updating the plugin, because the extension does not update by itself.
 
 Install it with `/plugin install criatura --marketplace Kreyz22/criatura` and start a new conversation. You can also ask in plain words: "wake the creature", "show my saved ideas", "connect the creature to VS Code".
 
-It needs Node.js 22.2 or later. The floating creature needs Windows 10 or 11; on macOS and Linux only the VS Code extension and saved ideas work.
+It needs Claude Code, which requires a paid Claude plan (Pro, Max, Ultra, Team or Enterprise), a Claude Console account or a supported cloud provider. The free Claude plan does not include it. Criatura itself is free. It also needs Node.js 22.2 or later. The floating creature needs Windows 10 or 11; on macOS and Linux only the VS Code extension and saved ideas work.
 
 **What it runs and stores.** The plugin makes no network requests. Hooks write the action type, project folder, file, line, Claude's short description of a command or delegated task, and which helper did it to `~/.criatura`, never your code, messages or commands. Ideas you type are stored there and passed to your Claude conversation as your request by a hook; a Node process waits in the background after each turn so an idea can wake Claude. The creature is C# source compiled by Windows PowerShell with `-ExecutionPolicy RemoteSigned` for that process only. It reads the VS Code window's title and position to sit on it, and the mouse position to look at it. The VS Code extension is installed only when you ask. To delete everything, uninstall the plugin and the "Criatura" extension and remove `~/.criatura`.
 
