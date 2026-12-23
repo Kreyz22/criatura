@@ -5,6 +5,7 @@
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="#F6ECE4"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
+    <!-- Colores del panel, con nombre, para usar siempre los mismos. Salen de la paleta de la criatura. -->
     <SolidColorBrush x:Key="Tinta" Color="#1F1917"/>
     <SolidColorBrush x:Key="Hueco" Color="#2C2421"/>
     <SolidColorBrush x:Key="HuecoVivo" Color="#3A302B"/>
@@ -15,6 +16,7 @@
     <SolidColorBrush x:Key="PielLuz" Color="#F0966F"/>
     <SolidColorBrush x:Key="Ambar" Color="#FFC857"/>
 
+    <!-- Marco ámbar que rodea al botón elegido con el teclado, para saber siempre dónde se está. -->
     <Style x:Key="Foco">
       <Setter Property="Control.Template">
         <Setter.Value>
@@ -37,6 +39,7 @@
             <Border x:Name="Caja" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
             </Border>
+            <!-- Se aclara al pasar el ratón y se atenúa cuando no se puede usar. -->
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Caja" Property="Background" Value="{StaticResource HuecoVivo}"/>
@@ -50,6 +53,8 @@
       </Setter>
     </Style>
 
+    <!-- Botón principal, el de enviar: del color de la criatura y con un borde inferior que se hunde al
+         pulsarlo. -->
     <Style x:Key="BotonPrincipal" TargetType="Button" BasedOn="{StaticResource Boton}">
       <Setter Property="Background" Value="{StaticResource Piel}"/>
       <Setter Property="Foreground" Value="{StaticResource Tinta}"/>
@@ -79,11 +84,13 @@
       </Setter>
     </Style>
 
+    <!-- Título de cada sección del panel. -->
     <Style x:Key="Titulo" TargetType="TextBlock">
       <Setter Property="FontWeight" Value="Bold"/>
       <Setter Property="Margin" Value="0,20,0,8"/>
     </Style>
 
+    <!-- Menú oscuro que aparece al elegir a qué conversación va una idea. -->
     <Style x:Key="Menu" TargetType="ContextMenu">
       <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
       <Setter Property="FontSize" Value="13"/>
@@ -99,6 +106,7 @@
       </Setter>
     </Style>
 
+    <!-- Cada opción de ese menú. La elegida lleva un cuadrito ámbar a la derecha. -->
     <Style x:Key="OpcionMenu" TargetType="MenuItem">
       <Setter Property="Foreground" Value="{StaticResource Crema}"/>
       <Setter Property="Template">
@@ -131,7 +139,9 @@
     <Rectangle Fill="{StaticResource Tinta}" Margin="6,2"/>
     <Rectangle Fill="{StaticResource Tinta}" Margin="2,6"/>
 
+    <!-- Contenido del panel, de arriba abajo. -->
     <StackPanel Margin="20,16,20,20">
+      <!-- Cabecera: una luz con el color del estado, el texto que lo explica y el botón de cerrar. -->
       <DockPanel>
         <Button x:Name="Cerrar" DockPanel.Dock="Right" Style="{StaticResource Boton}" Background="Transparent" Padding="8,4" Margin="8,0,-8,0">
           <TextBlock Text="✕" Foreground="{StaticResource Suave}"/>
@@ -140,6 +150,7 @@
         <TextBlock x:Name="Estado" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
       </DockPanel>
 
+      <!-- Cuadro donde se escribe la idea. Pista es el texto de ejemplo, que se ve mientras está vacío. -->
       <Border x:Name="CajaTexto" Background="{StaticResource Hueco}" BorderBrush="{StaticResource Linea}" BorderThickness="0,0,0,2" Margin="0,14,0,0">
         <Grid>
           <TextBlock x:Name="Pista" Foreground="{StaticResource Suave}" Margin="14,11" TextWrapping="Wrap" IsHitTestVisible="False"/>
@@ -149,12 +160,14 @@
         </Grid>
       </Border>
 
+      <!-- Fila de envío: a qué conversación va la idea y el botón para mandarla. -->
       <DockPanel Margin="0,10,0,0">
         <Button x:Name="Enviar" DockPanel.Dock="Right" Style="{StaticResource BotonPrincipal}" Margin="10,0,0,0"/>
         <Button x:Name="Destino" Style="{StaticResource Boton}" HorizontalContentAlignment="Left">
           <TextBlock x:Name="TextoDestino" TextTrimming="CharacterEllipsis"/>
         </Button>
       </DockPanel>
+      <!-- Explica cuándo recibirá Claude la idea. -->
       <TextBlock x:Name="Ayuda" Foreground="{StaticResource Suave}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"/>
 
       <!-- Interruptor: repartir los pedidos entre varios ayudantes -->
@@ -170,6 +183,8 @@
         </DockPanel>
       </Button>
 
+      <!-- Las tres listas del panel. Los títulos y las filas los rellena Panel.cs: los amigos que trabajan
+           ahora, las ideas enviadas y lo último que ha hecho Claude. -->
       <TextBlock x:Name="TituloAmigos" Style="{StaticResource Titulo}"/>
       <StackPanel x:Name="Amigos"/>
       <TextBlock x:Name="TituloIdeas" Style="{StaticResource Titulo}"/>

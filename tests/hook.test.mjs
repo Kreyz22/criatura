@@ -1,3 +1,6 @@
+// Pruebas del puente entre Claude Code y la criatura (scripts/hook.mjs). Lanzan el programa de verdad, con
+// los mismos datos que le daría Claude Code, y miran qué anota y qué responde. Se ejecutan con: node --test
+// "tests/*.test.mjs"
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -6,18 +9,24 @@ import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// El programa que se prueba y las carpetas temporales que se van creando.
 const HOOK = fileURLToPath(new URL('../plugins/criatura/scripts/hook.mjs', import.meta.url));
 const casas = [];
 let casa;
 
+// Cada prueba usa su propia carpeta de datos vacía, para no tocar la de la persona. Al final se borran
+// todas.
 beforeEach(() => {
   casa = fs.mkdtempSync(path.join(os.tmpdir(), 'criatura-'));
   casas.push(casa);
 });
 after(() => casas.forEach((c) => fs.rmSync(c, { recursive: true, force: true })));
 
+// Datos que Claude Code manda en todos los eventos.
 const base = { session_id: 'sesion-1', cwd: 'C:\\demo' };
 
+// Lanza el puente con una entrada y recoge su código de salida y lo que escribe. Imita una conversación
+// atendida por una persona y sin abrir la criatura; «env» permite cambiar eso en cada prueba.
 function lanzar(entrada, args = [], env = {}) {
   const proceso = spawn(process.execPath, [HOOK, ...args], {
     env: { ...process.env, CLAUDE_CODE_REMOTE: '', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ATTENDED: '1', CRIATURA_DIR: casa, CRIATURA_SIN_CUERPO: '1', ...env },
@@ -32,18 +41,24 @@ function lanzar(entrada, args = [], env = {}) {
   });
   return { proceso, fin };
 }
+// Lo mismo, pero espera directamente al resultado.
 const correr = (...args) => lanzar(...args).fin;
 
+// Lee lo que el puente ha anotado en el registro, un objeto por línea.
 const eventos = () => fs.readFileSync(path.join(casa, 'eventos.jsonl'), 'utf8')
   .trim().split('\n').map((l) => JSON.parse(l));
 
+// Deja una idea pendiente, igual que hace el panel de la criatura al pulsar Enviar.
 function dejarIdea(texto, para = 'sesion-1', id = '001') {
   const carpeta = path.join(casa, 'ideas', 'pendientes');
   fs.mkdirSync(carpeta, { recursive: true });
   fs.writeFileSync(path.join(carpeta, `${id}.json`), JSON.stringify({ id, texto, para, proyecto: 'C:\\demo', creada: 1 }));
 }
+// Nombres de los archivos que hay en una carpeta de ideas.
 const enCarpeta = (nombre) => fs.readdirSync(path.join(casa, 'ideas', nombre));
 
+// Con esto la criatura sabe a qué línea ir. Las líneas nuevas empiezan en la 12: las dos primeras del trozo
+// no cambiaron.
 test('anota la línea y la cantidad de líneas nuevas de una edición', async () => {
   await correr({
     ...base,
@@ -60,6 +75,7 @@ test('anota la línea y la cantidad de líneas nuevas de una edición', async ()
   assert.equal(evento.n, 2);
 });
 
+// Al crear un archivo no hay diferencias que mirar, así que se cuentan todas sus líneas.
 test('un archivo nuevo empieza en la línea 1', async () => {
   await correr({
     ...base,
@@ -71,6 +87,8 @@ test('un archivo nuevo empieza en la línea 1', async () => {
   assert.deepEqual([eventos()[0].l, eventos()[0].n], [1, 3]);
 });
 
+// Privacidad: se manda un secreto por los cuatro sitios posibles y no debe aparecer en el registro. La
+// descripción corta de un comando sí se guarda.
 test('no guarda código, mensajes ni comandos', async () => {
   const secreto = 'CLAVE-SECRETA-123';
   await correr({ ...base, hook_event_name: 'UserPromptSubmit', prompt: secreto });
@@ -81,6 +99,7 @@ test('no guarda código, mensajes ni comandos', async () => {
   assert.equal(eventos()[1].d, 'Saluda');
 });
 
+// La idea llega a Claude mientras trabaja, se archiva y no se repite en el siguiente evento.
 test('entrega la idea a mitad de tarea y una sola vez', async () => {
   dejarIdea('Agrega modo oscuro');
   const entrada = { ...base, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {}, tool_response: {} };
@@ -92,6 +111,8 @@ test('entrega la idea a mitad de tarea y una sola vez', async () => {
   assert.deepEqual(enCarpeta('entregadas'), ['001.json']);
 });
 
+// Claude Code puede lanzar varios hooks a la vez. Seis compiten por la misma idea y solo uno debe
+// entregarla.
 test('dos hooks a la vez no duplican la idea', async () => {
   dejarIdea('Solo una vez');
   const entrada = { ...base, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {}, tool_response: {} };
@@ -99,6 +120,7 @@ test('dos hooks a la vez no duplican la idea', async () => {
   assert.equal(salidas.filter((s) => s.salida.includes('Solo una vez')).length, 1);
 });
 
+// Cada idea va a la conversación elegida en el panel. Las demás no la tocan.
 test('una idea para otra sesión no se entrega aquí', async () => {
   dejarIdea('Para otra', 'sesion-2');
   const { salida } = await correr({ ...base, hook_event_name: 'UserPromptSubmit' });
@@ -106,6 +128,7 @@ test('una idea para otra sesión no se entrega aquí', async () => {
   assert.equal(enCarpeta('pendientes').length, 1);
 });
 
+// Las ideas son para la conversación principal. De un ayudante solo se anota que ha trabajado.
 test('los subagentes no se quedan con las ideas', async () => {
   dejarIdea('Para el principal');
   const { salida } = await correr({ ...base, agent_id: 'sub-1', hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {} });
@@ -113,6 +136,7 @@ test('los subagentes no se quedan con las ideas', async () => {
   assert.equal(eventos()[0].a, 'sub-1');
 });
 
+// Si queda una idea al acabar el turno, Claude sigue con ella en lugar de parar.
 test('al terminar, una idea pendiente hace que Claude siga', async () => {
   dejarIdea('Sigue con esto');
   const { salida } = await correr({ ...base, hook_event_name: 'Stop' });
@@ -121,6 +145,8 @@ test('al terminar, una idea pendiente hace que Claude siga', async () => {
   assert.match(respuesta.reason, /Sigue con esto/);
 });
 
+// Con Claude parado, un proceso espera en segundo plano. El código 2 es la señal con la que Claude Code lo
+// despierta.
 test('la espera despierta a Claude con código 2 cuando llega una idea', async () => {
   const espera = lanzar({ ...base, hook_event_name: 'Stop' }, ['esperar']);
   await new Promise((r) => setTimeout(r, 900));
@@ -130,6 +156,7 @@ test('la espera despierta a Claude con código 2 cuando llega una idea', async (
   assert.match(error, /Despierta/);
 });
 
+// Si la persona escribe antes de que llegue una idea, la espera sobra y debe terminar sin avisar.
 test('la espera se retira cuando empieza otro turno', async () => {
   const espera = lanzar({ ...base, hook_event_name: 'Stop' }, ['esperar']);
   await new Promise((r) => setTimeout(r, 900));
@@ -137,6 +164,8 @@ test('la espera se retira cuando empieza otro turno', async () => {
   assert.equal((await espera.fin).codigo, 0);
 });
 
+// Sin nadie delante, esperar dejaría colgado el programa que lanzó a Claude. El último caso es un «claude
+// -p» lanzado desde otra conversación.
 test('en "claude -p" no se queda esperando', async () => {
   for (const env of [{ CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-py' }, { CLAUDE_CODE_ENTRYPOINT: '' },
     { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_SESSION_ATTENDED: '0' }]) {
@@ -146,6 +175,8 @@ test('en "claude -p" no se queda esperando', async () => {
   }
 });
 
+// Un dato mal formado nunca debe estorbar a Claude, y un identificador con «..» no puede servir para salir
+// de la carpeta.
 test('una entrada rota o un id raro no rompen nada', async () => {
   assert.equal((await correr('esto no es json')).codigo, 0);
   const { codigo } = await correr({ session_id: '../../fuera', cwd: 'x', hook_event_name: 'UserPromptSubmit' });
@@ -153,11 +184,13 @@ test('una entrada rota o un id raro no rompen nada', async () => {
   assert.equal(eventos()[0].s, '');
 });
 
+// En las sesiones de la nube no hay escritorio, así que no se escribe nada.
 test('en la nube no hace nada', async () => {
   await correr({ ...base, hook_event_name: 'SessionStart' }, [], { CLAUDE_CODE_REMOTE: 'true' });
   assert.ok(!fs.existsSync(path.join(casa, 'eventos.jsonl')));
 });
 
+// Firma, comprueba que todo coincide, altera una huella y confirma que se detecta y se dice qué archivo es.
 test('verificar la integridad pasa con lo firmado y detecta un cambio', async () => {
   const manifiesto = path.join(casa, 'integridad.json');
   const env = { CRIATURA_MANIFIESTO: manifiesto };
@@ -165,6 +198,7 @@ test('verificar la integridad pasa con lo firmado y detecta un cambio', async ()
   assert.ok(fs.existsSync(manifiesto));
   assert.equal((await correr('', ['verificar'], env)).codigo, 0);
 
+  // Aquí se falsea la huella del primer archivo de la lista.
   const m = JSON.parse(fs.readFileSync(manifiesto, 'utf8'));
   const archivo = Object.keys(m.archivos)[0];
   m.archivos[archivo] = 'x'.repeat(64);
@@ -174,9 +208,12 @@ test('verificar la integridad pasa con lo firmado y detecta un cambio', async ()
   assert.ok(roto.salida.includes(archivo));
 });
 
+// Recuerda volver a firmar antes de publicar. También comprueba que descargar el proyecto en Windows, que
+// cambia los saltos de línea, no se toma por una modificación.
 test('la lista publicada coincide con los archivos, también con saltos de línea de Windows', async () => {
   assert.equal((await correr('', ['verificar'])).codigo, 0, 'falta ejecutar: node plugins/criatura/scripts/hook.mjs firmar');
 
+  // En una copia, cambia solo los saltos de línea (debe pasar) y después añade texto (debe fallar).
   const copia = path.join(casa, 'plugin');
   fs.cpSync(path.join(path.dirname(HOOK), '..'), copia, { recursive: true });
   const datos = path.join(copia, 'app', 'Datos.cs');
@@ -187,6 +224,8 @@ test('la lista publicada coincide con los archivos, también con saltos de líne
   assert.equal(verificar(), 1);
 });
 
+// Una idea se entrega con el aviso de pedir confirmación, se recorta si es enorme y se ignora si no contiene
+// texto.
 test('una idea no vale como permiso, y una mal escrita se ignora', async () => {
   dejarIdea('x'.repeat(50_000));
   dejarIdea({ raro: true }, 'sesion-1', '002');
@@ -198,6 +237,7 @@ test('una idea no vale como permiso, y una mal escrita se ignora', async () => {
   assert.deepEqual(enCarpeta('pendientes'), ['002.json']);
 });
 
+// El aviso de archivos cambiados sale al abrir una conversación. Sin lista con la que comparar, no molesta.
 test('SessionStart avisa si un archivo del plugin no coincide, y calla si no hay manifiesto', async () => {
   const manifiesto = path.join(casa, 'integridad.json');
   fs.writeFileSync(manifiesto, JSON.stringify({ archivos: { 'scripts/hook.mjs': 'x'.repeat(64) } }));
@@ -209,9 +249,12 @@ test('SessionStart avisa si un archivo del plugin no coincide, y calla si no hay
   assert.equal(limpio.salida, '');
 });
 
+// Ayudas para las pruebas del reparto: escribir la configuración y sacar el texto que recibiría Claude.
 const configurar = (datos) => fs.writeFileSync(path.join(casa, 'config.json'), JSON.stringify(datos));
 const contexto = (salida) => (salida ? JSON.parse(salida).hookSpecificOutput?.additionalContext ?? '' : '');
 
+// Recorre la vida completa de un ayudante y comprueba lo que la criatura necesita para mostrarlo. Tampoco
+// aquí se puede guardar el encargo completo.
 test('sigue a cada ayudante: quién llega, qué se le encarga y cuándo vuelve', async () => {
   const secreto = 'CLAVE-SECRETA-123';
   const pedido = { description: 'Buscar los formularios', subagent_type: 'criatura:lupa', prompt: secreto };
@@ -230,6 +273,8 @@ test('sigue a cada ayudante: quién llega, qué se le encarga y cuándo vuelve',
   assert.ok(!fs.readFileSync(path.join(casa, 'eventos.jsonl'), 'utf8').includes(secreto));
 });
 
+// Un identificador con símbolos raros se sustituye por una huella. Tiene que ser siempre la misma, o no se
+// sabría que es el mismo ayudante.
 test('un id de ayudante raro se cambia por uno seguro y siempre igual', async () => {
   for (const evento of ['SubagentStart', 'SubagentStop']) await correr({ ...base, hook_event_name: evento, agent_id: '../fuera@equipo', agent_type: 'x' });
   const [a, b] = eventos();
@@ -237,6 +282,8 @@ test('un id de ayudante raro se cambia por uno seguro y siempre igual', async ()
   assert.equal(a.a, b.a);
 });
 
+// Apagado no dice nada, encendido lo pide una sola vez por conversación y, al volver a apagarlo, avisa de
+// que ya no reparta.
 test('solo pide repartir el trabajo si la persona lo activó', async () => {
   const mensaje = { ...base, hook_event_name: 'UserPromptSubmit' };
   assert.equal((await correr({ ...base, hook_event_name: 'SessionStart' })).salida, '');
@@ -253,6 +300,8 @@ test('solo pide repartir el trabajo si la persona lo activó', async () => {
   assert.equal((await correr(mensaje)).salida, '');
 });
 
+// Al empezar, Claude recibe la indicación completa; con cada idea, un recordatorio. Al cerrar la
+// conversación se borran sus marcas.
 test('al abrir una conversación ya sabe que puede repartir, y una idea también lo pide', async () => {
   configurar({ repartir: true });
   assert.match(contexto((await correr({ ...base, hook_event_name: 'SessionStart' })).salida), /criatura:lupa/);
@@ -266,12 +315,15 @@ test('al abrir una conversación ya sabe que puede repartir, y una idea también
   assert.deepEqual(enCarpeta('../sesiones'), []);
 });
 
+// Un ayudante no debe repartir a su vez, y sin una persona que lo haya activado no se pide.
 test('no pide repartir a los subagentes ni a los programas sin persona', async () => {
   configurar({ repartir: true });
   assert.equal((await correr({ ...base, hook_event_name: 'SessionStart' }, [], { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' })).salida, '');
   assert.equal((await correr({ ...base, agent_id: 'ag1', hook_event_name: 'UserPromptSubmit' })).salida, '');
 });
 
+// Si se añade un archivo de código y se olvida incluirlo en la lista firmada, esta prueba falla y dice cuál
+// es.
 test('todos los archivos de código están en la lista de integridad', async () => {
   const raiz = path.join(path.dirname(HOOK), '..');
   const { archivos } = JSON.parse(fs.readFileSync(path.join(raiz, 'integridad.json'), 'utf8'));

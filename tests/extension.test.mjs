@@ -1,4 +1,5 @@
-// La extensión de VS Code con un VS Code simulado: qué dice la barra, quién sale y qué se limpia.
+// Pruebas de la extensión de VS Code con un VS Code simulado: qué dice la barra, quién sale y qué se limpia.
+// Se ejecutan con: node --test "tests/*.test.mjs"
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
@@ -7,6 +8,8 @@ import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// Lo que comparten las pruebas: una carpeta temporal que hace de proyecto y de carpeta de datos, la barra de
+// estado simulada y los archivos que están a la vista.
 const RAIZ = fileURLToPath(new URL('../plugins/criatura/', import.meta.url));
 const casa = fs.mkdtempSync(path.join(os.tmpdir(), 'criatura-ext-'));
 const EVENTOS = path.join(casa, 'eventos.jsonl');
@@ -18,7 +21,7 @@ const dormir = (ms) => new Promise((listo) => { setTimeout(listo, ms); });
 
 const archivo = (nombre) => path.join(casa, nombre);
 
-// Cada editor recuerda lo que tiene pintado: tipo de adorno -> líneas.
+// Simula un archivo abierto en el editor. Recuerda lo que tiene pintado: tipo de adorno -> líneas.
 function abrir(nombre) {
   fs.writeFileSync(archivo(nombre), 'uno\ndos\ntres\n');
   const document = {
@@ -37,6 +40,7 @@ function abrir(nombre) {
   return editor;
 }
 
+// Imita solo la parte de VS Code que usa la extensión, para poder probarla sin abrir el programa.
 const vscode = {
   env: { language: 'es' },
   Uri: { file: (f) => ({ fsPath: f }), parse: (texto) => texto },
@@ -60,6 +64,8 @@ const vscode = {
   commands: { registerCommand: suscribir },
 };
 
+// Antes de empezar, hace que «vscode» sea la imitación y activa la extensión de verdad. Al final lo deja
+// todo como estaba y borra la carpeta.
 const cargar = Module._load;
 before(() => {
   process.env.CRIATURA_DIR = casa;
@@ -71,18 +77,23 @@ after(() => {
   contexto.subscriptions.forEach((s) => s.dispose());
   fs.rmSync(casa, { recursive: true, force: true });
 });
+// Cada prueba empieza sin ayudantes de la anterior.
 beforeEach(() => avisar({ e: 'fin' }));
 
+// Escribe eventos en el registro, como haría el puente, y espera a que la extensión los lea.
 async function avisar(...eventos) {
   fs.appendFileSync(EVENTOS, eventos.map((e) => `${JSON.stringify({ t: Date.now(), s: 'sesion-1', ...e })}\n`).join(''));
   await dormir(400);
 }
+// Atajos: Claude empieza a escribir un archivo, termina de escribirlo, y qué mini criatura y qué resaltado
+// se ven en un editor.
 const escribe = (nombre, mas = {}) => ({ e: 'usa', c: 'escribe', f: archivo(nombre), ...mas });
 const escribio = (nombre, mas = {}) => ({ ...escribe(nombre, mas), e: 'hizo', l: 1, n: 2 });
 const mini = (editor) => [...editor.pintado.keys()].map((t) => t.opciones.after?.contentIconPath).filter(Boolean)
   .map((uri) => Buffer.from(uri.split(',')[1], 'base64').toString()).join('');
 const brillo = (editor) => [...editor.pintado.keys()].map((t) => t.opciones.backgroundColor).filter(Boolean).join(' ');
 
+// Sin ayudantes nada cambia: dice «Claude», sale la criatura naranja y al terminar vuelve al descanso.
 test('lo que escribe Claude sale como siempre', async () => {
   const editor = abrir('claude.js');
   await avisar(escribe('claude.js'));
@@ -95,6 +106,7 @@ test('lo que escribe Claude sale como siempre', async () => {
   assert.equal(barra.text, '$(squirrel) Criatura');
 });
 
+// Tecla aparece con su nombre, su color morado y sin lazo. Cuando vuelve, la barra descansa.
 test('cada amigo sale con su nombre y su color', async () => {
   const editor = abrir('amigo.js');
   const tecla = { a: 'ag-1', g: 'criatura:tecla' };
@@ -109,6 +121,8 @@ test('cada amigo sale con su nombre y su color', async () => {
   assert.equal(barra.text, '$(squirrel) Criatura');
 });
 
+// La segunda Tecla es Tecli y lleva lazo. Cuando la primera termina, la siguiente puede volver a llamarse
+// Tecla.
 test('dos iguales se distinguen por el nombre y el lazo, y el sitio queda libre al volver', async () => {
   const editor = abrir('doble.js');
   const [una, otra, tercera] = ['ag-1', 'ag-2', 'ag-3'].map((a) => ({ a, g: 'criatura:tecla' }));
@@ -119,6 +133,8 @@ test('dos iguales se distinguen por el nombre y el lazo, y el sitio queda libre 
   assert.equal(barra.text, '$(sync~spin) Tecla escribe doble.js');
 });
 
+// Los avisos no siempre llegan en orden: el último de Chispa, ya terminada, sigue siendo suyo, y la que
+// llega después ocupa su sitio.
 test('al terminar su encargo deja el sitio, y un aviso atrasado conserva su nombre', async () => {
   abrir('tarde.js');
   const chispa = { a: 'ag-1', g: 'criatura:chispa' };
@@ -128,6 +144,7 @@ test('al terminar su encargo deja el sitio, y un aviso atrasado conserva su nomb
   assert.equal(barra.text, '$(sync~spin) Chispa escribe tarde.js');
 });
 
+// Con dos archivos abiertos a la vez, cada resaltado se apaga por su cuenta y no queda ninguno encendido.
 test('con dos archivos a la vista, los dos se apagan', async () => {
   const [uno, dos] = [abrir('uno.js'), abrir('dos.js')];
   await avisar(escribio('uno.js'));
@@ -137,6 +154,7 @@ test('con dos archivos a la vista, los dos se apagan', async () => {
   assert.deepEqual([uno.pintado.size, dos.pintado.size], [0, 0]);
 });
 
+// Si las versiones no coinciden, a la persona se le quedaría una extensión antigua sin saberlo.
 test('el plugin y la extensión llevan la misma versión', () => {
   const version = (rel) => JSON.parse(fs.readFileSync(path.join(RAIZ, rel), 'utf8')).version;
   assert.equal(version('vscode/package.json'), version('.claude-plugin/plugin.json'));
