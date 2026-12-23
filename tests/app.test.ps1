@@ -159,7 +159,8 @@ try {
     Add-Evento 'termina'
     Wait-Vida 0.6
     Test-Que 'lo celebran juntos' ((Get-Gesto) -eq 'Baila' -and "$((Get-Campo $lupa 'pose').Gesto)" -eq 'Baila')
-    Wait-Vida 8
+    # A veces hacen otro gesto al azar antes de irse: se espera a que salgan, con un tope.
+    for ($i = 0; $i -lt 30 -and (Get-Amigos).Count -gt 0; $i++) { Wait-Vida 0.5 }
     Test-Que 'despues se despiden y se van' ((Get-Amigos).Count -eq 0)
 
     Add-Evento 'llega' @{ a = 'ag-largo'; g = 'general-purpose' }
