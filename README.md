@@ -1,0 +1,76 @@
+# Criatura
+
+Una criatura de píxeles que vive en tu escritorio mientras usas Claude Code. Camina, se esconde tras la barra de tareas y se asoma. Cuando Claude trabaja, sale y te muestra qué está haciendo.
+
+*English below.*
+
+## Qué hace
+
+- **Se nota qué pasa sin mirar el chat.** Su antena es azul si Claude piensa, ámbar si trabaja, roja si necesita tu permiso y verde cuando termina.
+- **Le cuentas ideas.** Haz clic en la pestaña del borde derecho, en la criatura o pulsa `Ctrl + Alt + C`. Si Claude está trabajando, recibe la idea a mitad de tarea. Si está en pausa, la idea lo pone a trabajar.
+- **Ves el código aparecer en VS Code.** Se abre el archivo que Claude acaba de modificar y una mini criatura recorre las líneas nuevas.
+- **No estorba.** Se aparta con juegos y vídeos a pantalla completa, y no te cambia de archivo mientras escribes.
+
+## Instalar
+
+En Claude Code 2.1.275 o posterior:
+
+```
+/plugin install criatura --marketplace Kreyz22/criatura
+```
+
+1. Abre una conversación nueva de Claude Code: la criatura aparece sola.
+2. Para conectarla con VS Code, escribe `/criatura:vscode` y recarga la ventana de VS Code.
+
+| Orden | Qué hace |
+| - | - |
+| `/criatura:llamar` | La despierta o la llama |
+| `/criatura:ideas` | Muestra las ideas que guardaste para después |
+| `/criatura:vscode` | Instala la extensión de VS Code incluida |
+| `/criatura:dormir` | La cierra |
+
+También puedes pedírselo a Claude con tus palabras: «despierta a la criatura», «¿qué ideas tengo guardadas?», «conecta la criatura con VS Code».
+
+Con clic derecho sobre ella tienes más opciones: esconderla, abrir VS Code solo cuando Claude escriba o que no aparezca al empezar.
+
+## Requisitos
+
+- Windows 10 u 11 para la criatura del escritorio. En macOS y Linux funcionan la extensión de VS Code y las ideas guardadas, pero no la criatura flotante.
+- Node.js 22.2 o posterior en el `PATH`.
+
+## Qué ejecuta y qué guarda
+
+El plugin no usa la red. Todo se queda en `~/.criatura`, en tu equipo; lo único que sale de ahí son las ideas que escribes, que pasan a tu conversación con Claude.
+
+- **Hooks** (`scripts/hook.mjs`): en cada evento de Claude Code anotan en `~/.criatura/eventos.jsonl` el tipo de acción, la carpeta del proyecto, el archivo, la línea y la descripción corta que Claude da a un comando. No guardan tu código, tus mensajes ni los comandos. El registro se vacía al pasar de 512 KB.
+- **Entrega de ideas**: lo que escribes en el panel se guarda en `~/.criatura/ideas` y un hook se lo pasa a Claude como petición tuya. Cuando Claude termina, un proceso de Node queda a la espera para poder despertarlo.
+- **La criatura** (`app/`): `Criatura.ps1` compila los archivos `.cs` de esa carpeta con el compilador de Windows y los ejecuta. Usa `-ExecutionPolicy RemoteSigned` solo para ese proceso. Lee el título y la posición de la ventana de VS Code para posarse encima, y la posición del ratón para seguirlo con la mirada. No guarda nada de eso.
+- **La extensión de VS Code** (`vscode/`): solo se instala si la pides. Lee los mismos eventos y abre los archivos que Claude modifica.
+
+Para borrar todo: desinstala el plugin, quita la extensión "Criatura" de VS Code y elimina la carpeta `~/.criatura`.
+
+Cómo está protegida, qué límites tiene y cómo comprobar que nadie cambió sus archivos: [SECURITY.md](https://github.com/Kreyz22/criatura/blob/main/SECURITY.md).
+
+## Mejoras e ideas
+
+Se aceptan mejoras, correcciones e ideas de funciones que debería tener. Escríbeme a **velazquezxd1@gmail.com**. Lo que envíes se incorpora bajo la misma licencia.
+
+Hecho por [King Kreyz](https://github.com/Kreyz22). Licencia MIT. Es un proyecto independiente, sin relación con Anthropic.
+
+---
+
+## English
+
+A pixel creature that lives on your desktop while you use Claude Code. It wanders, hides behind the taskbar and peeks out. When Claude works, it comes out and shows you what is going on.
+
+- **Status at a glance.** Its antenna is blue while Claude thinks, amber while it works, red when it needs your permission and green when it is done.
+- **Tell it ideas.** Click the tab on the right edge, click the creature, or press `Ctrl + Alt + C`. Claude gets the idea mid-task, or wakes up to work on it when idle.
+- **Watch the code appear in VS Code.** Run `/criatura:vscode` once. Files Claude edits open by themselves and a mini creature walks the new lines.
+
+Install it with `/plugin install criatura --marketplace Kreyz22/criatura` and start a new conversation. You can also ask in plain words: "wake the creature", "show my saved ideas", "connect the creature to VS Code".
+
+It needs Node.js 22.2 or later. The floating creature needs Windows 10 or 11; on macOS and Linux only the VS Code extension and saved ideas work.
+
+**What it runs and stores.** The plugin makes no network requests. Hooks write the action type, project folder, file, line and Claude's short command description to `~/.criatura`, never your code, messages or commands. Ideas you type are stored there and passed to your Claude conversation as your request by a hook; a Node process waits in the background after each turn so an idea can wake Claude. The creature is C# source compiled by Windows PowerShell with `-ExecutionPolicy RemoteSigned` for that process only. It reads the VS Code window's title and position to sit on it, and the mouse position to look at it. The VS Code extension is installed only when you ask. To delete everything, uninstall the plugin and the "Criatura" extension and remove `~/.criatura`.
+
+**Improvements and ideas.** Improvements, fixes and feature ideas are welcome at **velazquezxd1@gmail.com**. MIT license, by [King Kreyz](https://github.com/Kreyz22). Independent project, not affiliated with Anthropic.

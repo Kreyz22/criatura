@@ -1,0 +1,13 @@
+{
+  "name": "criatura",
+  "displayName": "Criatura",
+  "version": "0.1.0",
+  "description": "Una criatura de píxeles que vive en tu escritorio, se esconde, recibe tus ideas y muestra en VS Code lo que Claude va programando. A pixel desktop pet that shows what Claude is coding and passes your ideas along.",
+  "author": { "name": "King Kreyz", "url": "https://github.com/Kreyz22" },
+  "homepage": "https://github.com/Kreyz22/criatura",
+  "repository": "https://github.com/Kreyz22/criatura",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "network": { "hosts": [] },
+  "keywords": ["desktop-pet", "mascota", "vscode", "hooks", "windows"]
+}

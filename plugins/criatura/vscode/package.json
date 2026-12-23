@@ -1,0 +1,30 @@
+{
+  "name": "criatura-vscode",
+  "displayName": "Criatura",
+  "description": "Muestra en el editor dónde está escribiendo Claude, con una criatura que recorre las líneas nuevas.",
+  "version": "0.1.0",
+  "publisher": "criatura",
+  "license": "MIT",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": false },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "criatura.llamar", "title": "Criatura: Llamar / Call" },
+      { "command": "criatura.seguir", "title": "Criatura: Seguir o dejar de seguir a Claude / Toggle follow" }
+    ],
+    "configuration": {
+      "title": "Criatura",
+      "properties": {
+        "criatura.seguir": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Abre cada archivo que Claude modifica y muestra las líneas nuevas. / Opens each file Claude edits and shows the new lines."
+        }
+      }
+    }
+  }
+}

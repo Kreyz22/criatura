@@ -1,0 +1,12 @@
+{
+  "name": "criatura-escritorio",
+  "owner": { "name": "King Kreyz" },
+  "description": "Criatura: una mascota de píxeles para Claude Code.",
+  "plugins": [
+    {
+      "name": "criatura",
+      "source": "./plugins/criatura",
+      "description": "Una criatura que vive en tu escritorio, recibe tus ideas y muestra en VS Code lo que Claude va programando."
+    }
+  ]
+}

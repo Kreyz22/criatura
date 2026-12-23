@@ -1,0 +1,18 @@
+{
+  "archivos": {
+    "hooks/hooks.json": "c785e359fd2df1340ad8e33551473168c3fc34abe580a50d840446845f2a5c06",
+    ".claude-plugin/plugin.json": "4d2ddbaac4e94543ca9612d3187c9fb48c42848d0198399820349e0b016cb5a9",
+    "scripts/hook.mjs": "cb3961b5f6f9e2374cddbca1da56f44e4347df1e5a6af8d6f85b1ca11a9344fa",
+    "scripts/ideas.mjs": "10f649028e1b9ee5d91889f7ea7436d992425cdc542248ba6884da0f00985eb3",
+    "scripts/vscode.mjs": "caf4d9c43d2718f9ffdf4001fa890ca79b736ab59508fe548f79ed649dea6881",
+    "app/Criatura.ps1": "83b55a44788d1d746497e5de11c680757315878e526773c8461d91cbbda33b8e",
+    "app/Datos.cs": "cbbcb3cc3f21591763ec5c4af8191fd70fada72f2d93ea97b18d2738d11a2b09",
+    "app/Dibujo.cs": "1405e1beef7c5564f69e29e1e77968ec09a6e0face9015c73cac36e9703c4fd6",
+    "app/Cuerpo.cs": "62a1e59bdc9c21086a4a0d2dad820e25936ac5b5e5cb91c00a483143b342f32f",
+    "app/Ventanas.cs": "a1e4b2d89989c04d8a374e1419fd18fba22b0ea92eaa8bb80c66b552c64d5422",
+    "app/Panel.cs": "166e801fa4b2f69cc50c6d15f2cfa5ca03f685ee55ac2b6e159b20dd585516ca",
+    "app/Panel.xaml": "9da6214cb4b4a48dd8cbf6f770198907fba4f4cf6cb2e41b57d05ab9093e0f11",
+    "vscode/extension.js": "52b27dad3b690a6462904f0ab391cac7bed7d80aa1d672bd13c23c38ede73aea",
+    "vscode/package.json": "22a48457f487bddb1a817425b681378a73409f65e9606446575fc9787f2e469a"
+  }
+}
